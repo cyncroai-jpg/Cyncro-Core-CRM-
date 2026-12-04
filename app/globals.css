@@ -25224,3 +25224,41 @@ button.crmUser i {
 .mxKindPick button.on{border-color:#c1283e;background:#1c1113;color:#fff}.mxKindPick button:disabled{opacity:.45;cursor:not-allowed}
 .mxKindPick span{flex-basis:100%;font-size:11.5px;color:#9a8d90}
 .mxModalActions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+
+/* ── Campaigns ── */
+.cpKpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:0 0 14px}
+.cpKpis article{background:var(--panel,#121011);border:1px solid var(--line,#262022);border-radius:12px;padding:12px 14px}
+.cpKpis small{display:block;font-size:10px;letter-spacing:.14em;color:var(--muted,#9a8d90)}.cpKpis b{font-size:22px;display:block;margin-top:4px}.cpKpis span{font-size:11px;color:var(--muted,#9a8d90)}
+.cpEditor{display:grid;grid-template-columns:1fr 300px;gap:14px;margin-bottom:16px}
+.cpEditorMain{display:flex;flex-direction:column;gap:8px}
+.cpEditorMain input,.cpEditorMain textarea,.cpAudience input,.cpAudience select{width:100%;box-sizing:border-box;background:var(--input,#0e0c0d);border:1px solid var(--line,#262022);color:inherit;border-radius:10px;padding:10px;font:inherit;font-size:14px}
+.cpRow{display:flex;gap:8px}.cpRow input{flex:1}
+.cpChannel{display:flex;gap:4px}.cpChannel button{background:transparent;border:1px solid var(--line,#262022);color:inherit;border-radius:9px;padding:8px 12px;font-weight:700;cursor:pointer}.cpChannel button.on{border-color:#c1283e;background:#c1283e;color:#fff}
+.cpMerge{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.cpMerge small{font-size:10px;letter-spacing:.12em;color:var(--muted,#9a8d90)}.cpMerge button{background:transparent;border:1px dashed var(--line,#3a3032);color:inherit;border-radius:7px;padding:3px 7px;font-size:11px;cursor:pointer;font-family:ui-monospace,Menlo,monospace}.cpMerge em{margin-left:auto;font-size:11px;color:var(--muted,#9a8d90);font-style:normal}
+.cpActions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.cpSchedule{display:inline-flex;gap:6px;align-items:center}.cpSchedule input{padding:6px 8px;border-radius:8px;border:1px solid var(--line,#262022);background:var(--input,#0e0c0d);color:inherit;font:inherit;font-size:12px}
+.cpAudience{background:var(--panel,#121011);border:1px solid var(--line,#262022);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px;align-self:start}
+.cpAudience>small{font-size:10px;letter-spacing:.14em;color:var(--muted,#9a8d90)}.cpAudience>b{font-size:20px}.cpAudience>span{font-size:12px;color:#e0a640}
+.cpAudience label{display:flex;flex-direction:column;gap:4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted,#9a8d90)}.cpAudience p{margin:0;font-size:12px;color:var(--muted,#9a8d90)}
+.cpTags{display:flex;flex-wrap:wrap;gap:5px}.cpTags button{background:transparent;border:1px solid var(--line,#262022);color:inherit;border-radius:999px;padding:3px 9px;font-size:12px;text-transform:none;letter-spacing:0;cursor:pointer}.cpTags button.on{background:#c1283e;border-color:#c1283e;color:#fff}.cpTags em{font-size:12px;text-transform:none;letter-spacing:0}
+.cpList{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.cpCard{background:var(--panel,#121011);border:1px solid var(--line,#262022);border-radius:12px;padding:12px 14px;cursor:pointer;display:flex;flex-direction:column;gap:8px}
+.cpCard header{display:flex;gap:10px;align-items:center;position:static;height:auto;min-height:0;padding:0;background:none;border:0;box-shadow:none;width:auto}.cpCard header div{flex:1;min-width:0}.cpCard header b{display:block;font-size:14px}.cpCard header small{display:block;color:var(--muted,#9a8d90);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cpCh{display:inline-flex;width:30px;height:30px;border-radius:8px;align-items:center;justify-content:center;font-weight:800;flex-shrink:0}.cpCh.email{background:#4b5563;color:#fff}.cpCh.sms{background:#0369a1;color:#fff}
+.cpBar{height:6px;border-radius:3px;background:var(--line,#262022);overflow:hidden;display:flex}.cpBar i{display:block;height:100%;background:#2fb36a}.cpBar i.fail{background:#c1283e}
+.cpCard footer{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted,#9a8d90);gap:8px;flex-wrap:wrap}.cpCard footer span:last-child{display:flex;gap:6px}
+.cpEmpty{grid-column:1/-1;padding:28px;text-align:center;color:var(--muted,#9a8d90)}.cpEmpty b{display:block;color:inherit;font-size:15px;margin-bottom:4px}
+.cpDetail{margin-top:16px;border-top:1px solid var(--line,#262022);padding-top:12px}
+.cpBody{background:var(--panel,#121011);border:1px solid var(--line,#262022);border-radius:12px;padding:12px 14px;margin-bottom:12px}.cpBody small{font-size:10px;letter-spacing:.14em;color:var(--muted,#9a8d90);display:block;margin-bottom:4px}.cpBody b{display:block;margin-bottom:4px}.cpBody p{margin:0;white-space:pre-wrap;font-size:13.5px;line-height:1.5}
+.cpTable{width:100%;border-collapse:collapse;font-size:13px}.cpTable th{text-align:left;font-size:10px;letter-spacing:.1em;color:var(--muted,#9a8d90);padding:6px 8px;border-bottom:1px solid var(--line,#262022)}.cpTable td{padding:7px 8px;border-bottom:1px solid var(--line,#1a1516)}
+.fxPill.red{background:#3a1518;color:#ff9aa5}
+@media (max-width:900px){.cpEditor{grid-template-columns:1fr}}
+/* ── Contacts: bulk bar + custom fields ── */
+.bulkBar{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;background:#1c1113;border:1px solid #c1283e55;border-radius:10px;padding:4px 8px}
+.bulkBar b{font-size:12px;margin-right:4px}.bulkBar button{background:transparent;border:1px solid var(--line,#3a3032);color:inherit;border-radius:7px;padding:4px 8px;font-size:12px;cursor:pointer}.bulkBar input,.bulkBar select{background:var(--input,#0e0c0d);border:1px solid var(--line,#262022);color:inherit;border-radius:7px;padding:4px 8px;font:inherit;font-size:12px;max-width:180px}
+.cfBlock{margin:12px 0;padding:12px;border:1px solid var(--line,#262022);border-radius:12px;background:var(--panel,#121011)}
+.cfHead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}.cfHead small{font-size:10px;letter-spacing:.14em;color:var(--muted,#9a8d90)}.cfHead>div{display:flex;gap:10px;align-items:center}
+.cfOpt{font-size:11px;color:var(--muted,#9a8d90);display:inline-flex;gap:4px;align-items:center}
+.cfAdd{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.cfAdd input,.cfAdd select{background:var(--input,#0e0c0d);border:1px solid var(--line,#262022);color:inherit;border-radius:8px;padding:7px 9px;font:inherit;font-size:13px;flex:1;min-width:140px}
+.cfEmpty{margin:0;font-size:12px;color:var(--muted,#9a8d90)}
+.cfGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}
+.cfField{display:flex;flex-direction:column;gap:3px}.cfField small{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted,#9a8d90)}.cfField input,.cfField select{background:var(--input,#0e0c0d);border:1px solid var(--line,#262022);color:inherit;border-radius:8px;padding:7px 9px;font:inherit;font-size:13px}.cfField input[type=checkbox]{width:18px;height:18px}

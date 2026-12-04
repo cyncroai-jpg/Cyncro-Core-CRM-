@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 
 type BH = { days: number[]; start: string; end: string };
-type Settings = { timezone: string; businessHours: BH; logoUrl: string; phone: string; website: string; address: string; senderName: string; replyTo: string; brandColor: string; bookingIntro: string; aiMonthlyCap: number; aiAutoAct: boolean; apps: string[] };
+type Settings = { timezone: string; businessHours: BH; logoUrl: string; phone: string; website: string; address: string; senderName: string; replyTo: string; brandColor: string; bookingIntro: string; aiMonthlyCap: number; aiAutoAct: boolean; apps: string[]; forwardPhone: string; missedCallText: string; missedCallTextBack: boolean; twilioNumber: string; reviewLink: string };
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const ZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu", "America/Toronto", "America/Vancouver", "America/Mexico_City", "Europe/London", "Europe/Paris", "Europe/Berlin", "Europe/Madrid", "Asia/Dubai", "Asia/Kolkata", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney"];
 
@@ -44,6 +44,10 @@ export function CompanySettingsPanel({ onFlash }: { onFlash: (m: string) => void
           <small>APPS · what this company sees in Products and the assistant</small>
           <div className="coAppGrid">{[["dispatch", "Dispatch", "Field service: jobs, techs, map"], ["automotive", "Automotive", "Dealership deals and finance"], ["dispute", "Dispute", "Credit repair rounds and letters"], ["apex", "Funds", "Lending broker submissions"], ["prime", "Prime", "Missions and agents"], ["messages", "Messages", "Unified inbox"], ["growth", "Growth", "Landing pages, forms, automations dashboards"]].map(([key, label, hint]) => <label key={key} className={`coApp ${(s.apps || []).includes(key) ? "on" : ""}`}><input type="checkbox" checked={(s.apps || []).includes(key)} disabled={!canEdit} onChange={(e) => set({ apps: e.target.checked ? [...(s.apps || []), key] : (s.apps || []).filter((a) => a !== key) })} /><span><b>{label}</b><small>{hint}</small></span></label>)}</div>
         </div>
+        <label>Forward calls to<input value={s.forwardPhone} disabled={!canEdit} onChange={(e) => set({ forwardPhone: e.target.value })} placeholder="+1 555 555 0123 (your cell or front desk)" /></label>
+        <label>Review link<input value={s.reviewLink} disabled={!canEdit} onChange={(e) => set({ reviewLink: e.target.value })} placeholder="https://g.page/r/…/review" /></label>
+        <label className="wide">Missed-call text<input value={s.missedCallText} disabled={!canEdit} onChange={(e) => set({ missedCallText: e.target.value })} placeholder="Sorry we missed your call! This is {{company.name}}. How can we help?" /></label>
+        <label className="coToggle"><input type="checkbox" checked={s.missedCallTextBack !== false} disabled={!canEdit} onChange={(e) => set({ missedCallTextBack: e.target.checked })} /><span><b>Text back after a missed call</b><small>When nobody picks up the forwarded call, the caller gets the text above within seconds and the call lands in Messages. Point your Twilio number's voice webhook at /api/webhooks/twilio/voice.</small></span></label>
         <label className="wide">Booking page intro<input value={s.bookingIntro} disabled={!canEdit} onChange={(e) => set({ bookingIntro: e.target.value })} placeholder="Pick a time and we'll confirm right away." /></label>
         <div className="wide coHours">
           <small>BUSINESS HOURS · automations can hold messages until you're open</small>

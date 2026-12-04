@@ -6,13 +6,18 @@ export type CompanySettings = {
   timezone: string; businessHours: BusinessHours; logoUrl: string; phone: string; website: string; address: string;
   senderName: string; replyTo: string; brandColor: string; bookingIntro: string; aiMonthlyCap: number; require2fa: boolean;
   agency: boolean; brandName: string; whiteLabel: boolean; aiAutoAct: boolean;
+  /** Phone calls: the number Twilio forwards to, the text sent after a missed call, and (multi-company) which Twilio number is this company's. */
+  forwardPhone: string; missedCallText: string; missedCallTextBack: boolean; twilioNumber: string;
+  /** Where "leave us a review" links go (Google review link, etc). */
+  reviewLink: string;
   /** Products switched on for this company. Core CRM is always on. */
   apps: string[];
 };
 export const ALL_APPS = ["dispatch", "dispute", "automotive", "apex", "prime", "messages", "growth"] as const;
 export const DEFAULT_SETTINGS: CompanySettings = {
   timezone: "America/New_York", businessHours: { days: [1, 2, 3, 4, 5], start: "09:00", end: "17:00" }, logoUrl: "", phone: "", website: "", address: "",
-  senderName: "", replyTo: "", brandColor: "#a91f39", bookingIntro: "", aiMonthlyCap: 1000, require2fa: false, agency: false, brandName: "", whiteLabel: false, aiAutoAct: false, apps: [...ALL_APPS] };
+  senderName: "", replyTo: "", brandColor: "#a91f39", bookingIntro: "", aiMonthlyCap: 1000, require2fa: false, agency: false, brandName: "", whiteLabel: false, aiAutoAct: false,
+  forwardPhone: "", missedCallText: "Sorry we missed your call! This is {{company.name}}. How can we help?", missedCallTextBack: true, twilioNumber: "", reviewLink: "", apps: [...ALL_APPS] };
 const clean = (v: unknown, max: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 const isTime = (v: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 
@@ -32,6 +37,8 @@ export function parseSettings(raw: unknown): CompanySettings {
     aiMonthlyCap: Math.min(100000, Math.max(0, Math.round(Number(o.aiMonthlyCap ?? DEFAULT_SETTINGS.aiMonthlyCap)) || 0)),
     require2fa: Boolean(o.require2fa),
     agency: Boolean(o.agency), brandName: clean(o.brandName, 80), whiteLabel: Boolean(o.whiteLabel), aiAutoAct: Boolean(o.aiAutoAct),
+    forwardPhone: clean(o.forwardPhone, 40), missedCallText: clean(o.missedCallText, 320) || DEFAULT_SETTINGS.missedCallText, missedCallTextBack: o.missedCallTextBack === undefined ? true : Boolean(o.missedCallTextBack), twilioNumber: clean(o.twilioNumber, 40),
+    reviewLink: /^https?:\/\//.test(clean(o.reviewLink, 400)) ? clean(o.reviewLink, 400) : "",
     apps: Array.isArray(o.apps) ? (ALL_APPS as readonly string[]).filter((a) => (o.apps as unknown[]).includes(a)) : [...ALL_APPS],
   };
 }

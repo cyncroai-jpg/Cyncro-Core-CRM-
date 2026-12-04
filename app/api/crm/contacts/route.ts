@@ -116,6 +116,19 @@ export async function PATCH(request: Request) {
     if (updates.lifecycle !== undefined) add("lifecycle", cleanText(updates.lifecycle, 40).toUpperCase());
     if (updates.assignedRep !== undefined) add("assigned_rep", cleanText(updates.assignedRep, 160) || null);
     if (updates.notes !== undefined) add("notes", cleanText(updates.notes, 5000) || null);
+    if (updates.emailOptOut !== undefined) add("email_opt_out", updates.emailOptOut ? 1 : 0);
+    if (updates.smsOptOut !== undefined) add("sms_opt_out", updates.smsOptOut ? 1 : 0);
+    if (updates.custom && typeof updates.custom === "object") {
+      const defs = (await coreDb().prepare("SELECT key, type FROM crm_field_defs WHERE tenant_id=?").bind(tenant.tenantId).all<{ key: string; type: string }>()).results;
+      const cur = await coreDb().prepare("SELECT custom_json FROM crm_contacts WHERE id=?").bind(id).first<{ custom_json: string | null }>();
+      let merged: Record<string, unknown> = {}; try { merged = JSON.parse(cur?.custom_json || "{}"); } catch { merged = {}; }
+      for (const [k, v] of Object.entries(updates.custom as Record<string, unknown>)) {
+        const def = defs.find((d) => d.key === k); if (!def) continue;
+        if (v === null || v === "" || v === undefined) { delete merged[k]; continue; }
+        merged[k] = def.type === "number" ? Number(v) : def.type === "checkbox" ? Boolean(v) : cleanText(v, 500);
+      }
+      add("custom_json", JSON.stringify(merged));
+    }
     const hasAccountChanges = updates.company !== undefined || updates.address !== undefined || updates.website !== undefined;
     if (!fields.length && !hasAccountChanges) return Response.json({ error: "No valid contact changes supplied." }, { status: 400 });
     if (fields.length) {

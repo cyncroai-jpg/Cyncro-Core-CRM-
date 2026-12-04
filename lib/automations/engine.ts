@@ -23,6 +23,7 @@ export const TRIGGERS = [
   ["INBOUND_SMS", "Customer texted in"],
   ["INBOUND_MESSAGE", "Customer messaged in (Instagram, Facebook, WhatsApp, text or email)"],
   ["SOCIAL_COMMENT", "Someone commented on your post"],
+  ["MISSED_CALL", "Missed a phone call"],
   ["BOOKING_CREATED", "Appointment booked"],
   ["BOOKING_UPCOMING", "Appointment coming up (reminder)"],
   ["BOOKING_CANCELLED", "Appointment cancelled"],
@@ -64,7 +65,7 @@ export const STEP_TYPES = [
   ["ASSIGN_REP", "Assign to teammate"], ["ROUND_ROBIN", "Assign round-robin"], ["NOTIFY_TEAM", "Notify teammate"], ["POST_TO_CHAT", "Post to Team Chat"],
   ["ENROLL_WORKFLOW", "Start another workflow"], ["REMOVE_FROM_WORKFLOW", "Stop other workflows"], ["WEBHOOK", "Send webhook"], ["END", "End workflow"],
   ["CREATE_INVOICE", "Create invoice"], ["CREATE_JOB", "Create dispatch job"], ["RUN_AGENT", "Run a Cyncro Agent"],
-  ["REPLY_IN_THREAD", "Reply in the same conversation"],
+  ["REPLY_IN_THREAD", "Reply in the same conversation"], ["SEND_REVIEW_REQUEST", "Ask for a review"], ["SEND_REVIEW_REQUEST", "Ask for a review"],
 ] as const;
 export type StepType = (typeof STEP_TYPES)[number][0];
 export const STEP_SET = new Set<string>(STEP_TYPES.map((s) => s[0]));
@@ -84,7 +85,7 @@ const uid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 const str = (v: unknown) => (v === undefined || v === null ? "" : String(v));
 function parseJson<T>(raw: unknown, fallback: T): T { try { return raw ? (typeof raw === "string" ? (JSON.parse(raw) as T) : (raw as T)) : fallback; } catch { return fallback; } }
-function appOrigin(): string {
+export function appOrigin(): string {
   try { const v = (globalThis as unknown as { process?: { env?: Record<string, string> } }).process?.env?.APP_URL; if (v) return v.replace(/\/$/, ""); } catch { /* not node */ }
   return "https://cyncro-core-crm.cyncroai-685.workers.dev";
 }
@@ -134,10 +135,15 @@ async function buildVars(tenantId: string, ctx: Ctx) {
   vars["task.title"] = str(ctx.taskTitle || "");
   vars["sms.body"] = str(ctx.body || "");
   vars["message.body"] = str(ctx.body || "");
+  vars["review.link"] = settings.reviewLink || settings.website || "";
+  vars["call.from"] = str(ctx.from || "");
+  try { const custom = parseJson<Record<string, unknown>>(contact?.custom_json, {}); for (const [k, v] of Object.entries(custom)) vars[`custom.${k}`] = str(v); } catch { /* ignore */ }
   vars["message.channel"] = str(ctx.channel || "");
   vars["tag"] = str(ctx.tag || "");
   return { vars, contact, settings };
 }
+/** Merge fields for a contact (used by campaigns, missed-call texts and anything else outside a workflow). */
+export async function varsFor(tenantId: string, ctx: Ctx): Promise<Record<string, string>> { return (await buildVars(tenantId, ctx)).vars; }
 export function render(template: string, vars: Record<string, string>) {
   return template.replace(/\{\{\s*([a-z_.]+)\s*\}\}/gi, (_, key: string) => vars[key] ?? "");
 }
@@ -420,6 +426,16 @@ async function execute(step: Step, s: State): Promise<string> {
       const text = render(str(step.body || ""), s.vars);
       const sent = await sendText(to, text);
       return sent ? `Text sent to ${to}` : `Text logged only · SMS provider not connected`;
+    }
+    case "SEND_REVIEW_REQUEST": {
+      const c = needContact(); const link = s.settings.reviewLink; if (!link) throw new Error("no review link set in Company settings");
+      const via = str(step.via || "both"); const out: string[] = [];
+      const smsBody = render(str(step.body || "Thanks for choosing {{company.name}}, {{contact.first_name}}! If we did a good job, a quick review means a lot: {{review.link}}"), s.vars);
+      if ((via === "sms" || via === "both") && str(c.phone)) { const sent = await sendText(str(c.phone), smsBody); out.push(sent ? "texted" : "text logged (SMS not connected)"); }
+      if ((via === "email" || via === "both") && str(c.email)) { try { await sendMail(str(c.email), render(str(step.subject || "How did we do, {{contact.first_name}}?"), s.vars), render(str(step.emailBody || step.body || "Hi {{contact.first_name}},\n\nThanks for choosing {{company.name}}. If everything went well, would you leave us a quick review? {{review.link}}\n\nIf anything was off, just reply and we'll make it right."), s.vars)); out.push("emailed"); } catch (e) { out.push(`email skipped (${e instanceof Error ? e.message : "error"})`); } }
+      if (!out.length) throw new Error("contact has no phone or email");
+      await db.prepare("INSERT INTO crm_activities (id,contact_id,activity_type,title,details,status,created_by,tenant_id,created_at,updated_at) VALUES (?,?,'REVIEW_REQUEST',?,?,'COMPLETED','automation',?,?,?)").bind(uid(), s.contactId, "Review requested", out.join(", "), s.tenantId, t, t).run();
+      return `Review request: ${out.join(", ")}`;
     }
     case "SEND_BOOKING_LINK": {
       const c = needContact();

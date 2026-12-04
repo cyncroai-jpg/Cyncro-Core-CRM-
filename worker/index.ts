@@ -7,6 +7,7 @@ import { processDueEnrollments, runAutomationScans } from "../lib/automations/en
 import { runBackgroundAgents } from "../lib/agents/background";
 import { linkUnlinkedCustomers } from "../lib/customers/unify";
 import { runScheduledAgents } from "../lib/ai/agents";
+import { processDueCampaigns } from "../lib/campaigns/engine";
 import { ensureCoreSchema } from "../lib/core/db";
 import { isPlatformOwner } from "../lib/core/tenantAuth";
 import PostalMime from "postal-mime";
@@ -63,6 +64,9 @@ const worker = {
     );
     ctx.waitUntil(
       runScheduledAgents().then((r) => console.info("scheduled.cyncro_agents.done", r)),
+    );
+    ctx.waitUntil(
+      processDueCampaigns().then((r) => console.info("scheduled.campaigns.done", r)),
     );
   },
 

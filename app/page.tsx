@@ -3,6 +3,8 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type 
 import { CyncroMap, type MapPin, type MapRoute } from "@/app/components/CyncroMap";
 import { LuxCar } from "@/app/components/LuxCar";
 import { MessagesInbox } from "@/app/components/MessagesInbox";
+import { CampaignsDesk } from "@/app/components/CampaignsDesk";
+import { BulkActionsBar, CustomFieldsEditor } from "@/app/components/ContactsPower";
 import { AutoInventoryDesk } from "@/app/components/AutoInventoryDesk";
 import { AutoLenderDirectory } from "@/app/components/AutoLenderDirectory";
 import { DispatchInventory, type StockSummary } from "@/app/components/DispatchInventory";
@@ -10798,7 +10800,8 @@ type CRMView =
   | "Cyncro Work"
   | "Intelligence"
   | "Analytics"
-  | "Payments";
+  | "Payments"
+  | "Campaigns";
 
 type CRMContactCard = {
   id?: string;
@@ -11423,6 +11426,7 @@ function UniversalCRM({
     { name: "Journeys", icon: "↝" },
     { name: "Growth", icon: "◈", count: "Live" },
     { name: "Automations", icon: "⌁" },
+    { name: "Campaigns", icon: "➤" },
     { name: "Data Graph", icon: "⌘" },
     { name: "Agent Team", icon: "✧" },
     { name: "Team Access", icon: "♙", permission:"manage_users" },
@@ -11440,7 +11444,7 @@ function UniversalCRM({
     { name: "Integrations", icon: "＋", count: "Connect" },
     { name: "Intelligence", icon: "✦" },
   ];
-  const launchCRMViews = new Set<CRMView>(["Overview","Growth","Pipeline","Sales Table","Accounts","Contacts","Calendar","Team Chat","Team Access","Forms","Studio","Sales Playbooks","Integrations","Analytics","Payments","Automations","Agent Team","Attribution","Commissions","Invoices","Contracts","Agency","Cyncro Work","Conversations","Social Automations","Journeys","Data Graph"]);
+  const launchCRMViews = new Set<CRMView>(["Overview","Growth","Pipeline","Sales Table","Accounts","Contacts","Calendar","Team Chat","Team Access","Forms","Studio","Sales Playbooks","Integrations","Analytics","Payments","Automations","Agent Team","Attribution","Commissions","Invoices","Contracts","Agency","Cyncro Work","Conversations","Social Automations","Journeys","Data Graph","Campaigns"]);
   const views=allViews.filter(item=>launchCRMViews.has(item.name)&&(!item.permission||currentAccess.role==="OWNER"||Boolean(currentAccess[item.permission])));
   return (
     <section className="crmShell">
@@ -11594,6 +11598,7 @@ function UniversalCRM({
                   <span>{filteredContacts.length} contacts · {selectedContactIds.size} selected</span>
                   <div>
                     {(currentAccess.role==="OWNER"||Boolean(currentAccess.can_export))&&<button onClick={exportContacts}>↓ Download {selectedContactIds.size ? "selected" : "all"}</button>}
+                    {selectedContactIds.size>0&&<BulkActionsBar ids={[...selectedContactIds]} onFlash={flash} onDone={()=>{setSelectedContactIds(new Set());void Promise.all([loadCRMContacts(),loadCRMOverview()])}} />}
                     {(currentAccess.role==="OWNER"||Boolean(currentAccess.can_delete))&&selectedContactIds.size>0&&<button className="dangerText" onClick={()=>void bulkDeleteContacts()}>✕ Delete {selectedContactIds.size} selected</button>}
                     {(currentAccess.role==="OWNER"||Boolean(currentAccess.can_create))&&<button onClick={() => setImporting(true)}>↑ Import leads</button>}
                     <button
@@ -11673,6 +11678,7 @@ function UniversalCRM({
           {view === "Agent Team" && <><CyncroAgents onFlash={flash} /><BackgroundAgents onFlash={flash} /><CRMAgentTeam onFlash={flash} /></>}
           {view === "Team Access" && <CRMTeamAccess onFlash={flash} onOpenCalendar={() => setView("Calendar")} />}
           {view === "Commissions" && <CommissionsDesk onFlash={flash} />}
+          {view === "Campaigns" && <CampaignsDesk onFlash={flash} />}
           {view === "Agency" && <AgencyConsole onFlash={flash} />}
           {view === "Invoices" && <CRMInvoices onFlash={flash} onOpenIntegrations={() => setView("Integrations")} />}
           {view === "Contracts" && <CRMContracts onFlash={flash} />}
@@ -13394,6 +13400,7 @@ function CRMContactDetail({
         <button onClick={() => setComposer(composer === "JOB" ? null : "JOB")}>Create job</button>
         <button onClick={() => setComposer(composer === "VISIT" ? null : "VISIT")}>Service visit</button>
       </div>
+      {contact.id && <CustomFieldsEditor contactId={contact.id} onFlash={onFlash} />}
       {composer === "VISIT" && (
         <div className="contactComposer">
           <b>NEW SERVICE VISIT (DEALERSHIP)</b>
