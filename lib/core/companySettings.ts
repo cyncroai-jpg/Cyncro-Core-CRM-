@@ -12,12 +12,15 @@ export type CompanySettings = {
   reviewLink: string;
   /** Products switched on for this company. Core CRM is always on. */
   apps: string[];
+  /** Products this company may switch on. Only the platform owner widens it; launch default is CRM + Dispatch (Messages and Growth live inside the CRM). */
+  appsAvailable: string[];
 };
+export const LAUNCH_APPS = ["dispatch", "messages", "growth"] as const;
 export const ALL_APPS = ["dispatch", "dispute", "automotive", "apex", "prime", "messages", "growth"] as const;
 export const DEFAULT_SETTINGS: CompanySettings = {
   timezone: "America/New_York", businessHours: { days: [1, 2, 3, 4, 5], start: "09:00", end: "17:00" }, logoUrl: "", phone: "", website: "", address: "",
   senderName: "", replyTo: "", brandColor: "#a91f39", bookingIntro: "", aiMonthlyCap: 1000, require2fa: false, agency: false, brandName: "", whiteLabel: false, aiAutoAct: false,
-  forwardPhone: "", missedCallText: "Sorry we missed your call! This is {{company.name}}. How can we help?", missedCallTextBack: true, twilioNumber: "", reviewLink: "", apps: [...ALL_APPS] };
+  forwardPhone: "", missedCallText: "Sorry we missed your call! This is {{company.name}}. How can we help?", missedCallTextBack: true, twilioNumber: "", reviewLink: "", apps: [...LAUNCH_APPS], appsAvailable: [...LAUNCH_APPS] };
 const clean = (v: unknown, max: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 const isTime = (v: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 
@@ -39,13 +42,24 @@ export function parseSettings(raw: unknown): CompanySettings {
     agency: Boolean(o.agency), brandName: clean(o.brandName, 80), whiteLabel: Boolean(o.whiteLabel), aiAutoAct: Boolean(o.aiAutoAct),
     forwardPhone: clean(o.forwardPhone, 40), missedCallText: clean(o.missedCallText, 320) || DEFAULT_SETTINGS.missedCallText, missedCallTextBack: o.missedCallTextBack === undefined ? true : Boolean(o.missedCallTextBack), twilioNumber: clean(o.twilioNumber, 40),
     reviewLink: /^https?:\/\//.test(clean(o.reviewLink, 400)) ? clean(o.reviewLink, 400) : "",
-    apps: Array.isArray(o.apps) ? (ALL_APPS as readonly string[]).filter((a) => (o.apps as unknown[]).includes(a)) : [...ALL_APPS],
+    apps: [], appsAvailable: [],
   };
 }
 
+const _parse = parseSettings;
+export { _parse as parseSettingsBase };
+/** parseSettings with the app rules applied: available is platform-owner controlled; on-apps are always a subset of available. */
+export function parseSettingsWithApps(raw: unknown): CompanySettings {
+  const s = parseSettings(raw);
+  let o: Record<string, unknown> = {};
+  if (typeof raw === "string") { try { o = JSON.parse(raw) as Record<string, unknown>; } catch { o = {}; } } else if (raw && typeof raw === "object") o = raw as Record<string, unknown>;
+  const available = Array.isArray(o.appsAvailable) ? (ALL_APPS as readonly string[]).filter((a) => (o.appsAvailable as unknown[]).includes(a)) : [...LAUNCH_APPS];
+  const on = Array.isArray(o.apps) ? (ALL_APPS as readonly string[]).filter((a) => (o.apps as unknown[]).includes(a)) : [...available];
+  return { ...s, appsAvailable: available, apps: on.filter((a) => available.includes(a)) };
+}
 export async function companySettings(tenantId: string): Promise<CompanySettings> {
   const row = await coreDb().prepare("SELECT settings_json FROM tenants WHERE id=?").bind(tenantId).first<{ settings_json: string | null }>();
-  return parseSettings(row?.settings_json);
+  return parseSettingsWithApps(row?.settings_json);
 }
 
 /** Local wall-clock parts for a moment in the company's timezone. */

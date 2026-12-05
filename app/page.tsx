@@ -21773,8 +21773,8 @@ function CyncroProductGate({ product, onBack }: { product: CyncroProduct; onBack
         <div className="productGateLock">
           <span className="productGateLockIcon">🔒</span>
           <div>
-            <b>Switched off for this company</b>
-            <p>An owner can turn it on in Cyncro CRM → Team Access → Apps. Nothing extra to install; it shares your contacts, calendar and team.</p>
+            <b>Not on this company's plan yet</b>
+            <p>Cyncro CRM and Dispatch are live for every company today. This product is rolling out next; ask Cyncro to switch it on and it appears here, sharing your contacts, calendar and team.</p>
           </div>
         </div>
         <div className="productGateFeatures">

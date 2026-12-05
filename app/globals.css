@@ -25262,3 +25262,5 @@ button.crmUser i {
 .cfEmpty{margin:0;font-size:12px;color:var(--muted,#9a8d90)}
 .cfGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}
 .cfField{display:flex;flex-direction:column;gap:3px}.cfField small{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted,#9a8d90)}.cfField input,.cfField select{background:var(--input,#0e0c0d);border:1px solid var(--line,#262022);color:inherit;border-radius:8px;padding:7px 9px;font:inherit;font-size:13px}.cfField input[type=checkbox]{width:18px;height:18px}
+
+.coApp.locked{opacity:.55}.coApp.locked b{color:var(--muted,#9a8d90)}.coAppsNote{grid-column:1/-1;margin:6px 0 0;font-size:12px;color:var(--muted,#9a8d90)}

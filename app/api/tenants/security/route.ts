@@ -1,7 +1,7 @@
 /** Company security overview for owners/admins: who has two-factor, the require-2FA switch, recent sign-in locks. */
 import { coreDb, ensureCoreSchema } from "@/lib/core/db";
 import { requireTenant } from "@/lib/core/tenantAuth";
-import { companySettings, parseSettings } from "@/lib/core/companySettings";
+import { companySettings, parseSettingsWithApps } from "@/lib/core/companySettings";
 
 export async function GET(request: Request) {
   try {
@@ -25,7 +25,7 @@ export async function PATCH(request: Request) {
     if (tenant.role !== "OWNER") return Response.json({ error: "Only an owner can change this." }, { status: 403 });
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     const current = await companySettings(tenant.tenantId);
-    const next = parseSettings({ ...current, require2fa: Boolean(body.require2fa) });
+    const next = parseSettingsWithApps({ ...current, require2fa: Boolean(body.require2fa) });
     await coreDb().prepare("UPDATE tenants SET settings_json=?, updated_at=? WHERE id=?").bind(JSON.stringify(next), new Date().toISOString(), tenant.tenantId).run();
     return Response.json({ require2fa: next.require2fa });
   } catch (error) { console.error("tenant.security.patch_failed", error); return Response.json({ error: "Unable to save." }, { status: 500 }); }

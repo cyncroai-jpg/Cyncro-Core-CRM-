@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 
 type BH = { days: number[]; start: string; end: string };
-type Settings = { timezone: string; businessHours: BH; logoUrl: string; phone: string; website: string; address: string; senderName: string; replyTo: string; brandColor: string; bookingIntro: string; aiMonthlyCap: number; aiAutoAct: boolean; apps: string[]; forwardPhone: string; missedCallText: string; missedCallTextBack: boolean; twilioNumber: string; reviewLink: string };
+type Settings = { timezone: string; businessHours: BH; logoUrl: string; phone: string; website: string; address: string; senderName: string; replyTo: string; brandColor: string; bookingIntro: string; aiMonthlyCap: number; aiAutoAct: boolean; apps: string[]; forwardPhone: string; missedCallText: string; missedCallTextBack: boolean; twilioNumber: string; reviewLink: string; appsAvailable: string[] };
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const ZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu", "America/Toronto", "America/Vancouver", "America/Mexico_City", "Europe/London", "Europe/Paris", "Europe/Berlin", "Europe/Madrid", "Asia/Dubai", "Asia/Kolkata", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney"];
 
@@ -11,9 +11,10 @@ export function CompanySettingsPanel({ onFlash }: { onFlash: (m: string) => void
   const [name, setName] = useState("");
   const [s, setS] = useState<Settings | null>(null);
   const [canEdit, setCanEdit] = useState(false);
+  const [platformOwner, setPlatformOwner] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
-  useEffect(() => { void fetch("/api/tenants/settings").then((r) => (r.ok ? r.json() : null)).then((d) => { if (!d) return; setName(String(d.company?.name || "")); setS(d.settings); setCanEdit(Boolean(d.canEdit)); }); }, []);
+  useEffect(() => { void fetch("/api/tenants/settings").then((r) => (r.ok ? r.json() : null)).then((d) => { if (!d) return; setName(String(d.company?.name || "")); setS(d.settings); setCanEdit(Boolean(d.canEdit)); setPlatformOwner(Boolean(d.platformOwner)); }); }, []);
   if (!s) return null;
   const set = (patch: Partial<Settings>) => { setS({ ...s, ...patch }); setDirty(true); };
   const save = async () => {
@@ -41,8 +42,9 @@ export function CompanySettingsPanel({ onFlash }: { onFlash: (m: string) => void
         <label>Cyncro AI requests per month<input type="number" min={0} value={s.aiMonthlyCap} disabled={!canEdit} onChange={(e) => set({ aiMonthlyCap: Number(e.target.value) })} /></label>
         <label className="coToggle"><input type="checkbox" checked={Boolean(s.aiAutoAct)} disabled={!canEdit} onChange={(e) => set({ aiAutoAct: e.target.checked })} /><span><b>Let Cyncro act without asking</b><small>Bookings, tasks, notes, tags, new contacts and deals happen immediately when a teammate asks. Edits, deal moves and workflow enrollments still wait for approval. Everything is logged.</small></span></label>
         <div className="wide coApps">
-          <small>APPS · what this company sees in Products and the assistant</small>
-          <div className="coAppGrid">{[["dispatch", "Dispatch", "Field service: jobs, techs, map"], ["automotive", "Automotive", "Dealership deals and finance"], ["dispute", "Dispute", "Credit repair rounds and letters"], ["apex", "Funds", "Lending broker submissions"], ["prime", "Prime", "Missions and agents"], ["messages", "Messages", "Unified inbox"], ["growth", "Growth", "Landing pages, forms, automations dashboards"]].map(([key, label, hint]) => <label key={key} className={`coApp ${(s.apps || []).includes(key) ? "on" : ""}`}><input type="checkbox" checked={(s.apps || []).includes(key)} disabled={!canEdit} onChange={(e) => set({ apps: e.target.checked ? [...(s.apps || []), key] : (s.apps || []).filter((a) => a !== key) })} /><span><b>{label}</b><small>{hint}</small></span></label>)}</div>
+          <small>APPS · what this company sees in Products and the assistant{platformOwner ? " · you're the platform owner, ticking a locked product unlocks it for this company" : ""}</small>
+          <div className="coAppGrid">{[["dispatch", "Dispatch", "Field service: jobs, techs, map"], ["automotive", "Automotive", "Dealership deals and finance"], ["dispute", "Dispute", "Credit repair rounds and letters"], ["apex", "Funds", "Lending broker submissions"], ["prime", "Prime", "Missions and agents"], ["messages", "Messages", "Unified inbox"], ["growth", "Growth", "Landing pages, forms, automations dashboards"]].filter(([key]) => platformOwner || (s.appsAvailable || []).includes(key)).map(([key, label, hint]) => { const avail = (s.appsAvailable || []).includes(key); return <label key={key} className={`coApp ${(s.apps || []).includes(key) ? "on" : ""} ${avail ? "" : "locked"}`}><input type="checkbox" checked={(s.apps || []).includes(key)} disabled={!canEdit || (!avail && !platformOwner)} onChange={(e) => set({ apps: e.target.checked ? [...(s.apps || []), key] : (s.apps || []).filter((a) => a !== key), appsAvailable: e.target.checked && platformOwner && !avail ? [...(s.appsAvailable || []), key] : s.appsAvailable })} /><span><b>{label}{!avail ? " · not on your plan yet" : ""}</b><small>{hint}</small></span></label>; })}</div>
+          {!platformOwner && <p className="coAppsNote">Your plan includes Cyncro CRM and Dispatch today. Dealership, Credit Repair and Funds are rolling out; ask us when you want one switched on.</p>}
         </div>
         <label>Forward calls to<input value={s.forwardPhone} disabled={!canEdit} onChange={(e) => set({ forwardPhone: e.target.value })} placeholder="+1 555 555 0123 (your cell or front desk)" /></label>
         <label>Review link<input value={s.reviewLink} disabled={!canEdit} onChange={(e) => set({ reviewLink: e.target.value })} placeholder="https://g.page/r/…/review" /></label>
