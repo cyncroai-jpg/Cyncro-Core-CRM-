@@ -21760,6 +21760,10 @@ function CyncroProductSwitcher({
 
 function CyncroProductGate({ product, onBack }: { product: CyncroProduct; onBack: () => void }) {
   const p = CYNCRO_PRODUCTS.find((x) => x.id === product);
+  const [addon, setAddon] = useState<{ priceCents: number; purchasable: boolean; isOwner: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (product !== "dispatch") return; void fetch("/api/billing").then((r) => (r.ok ? r.json() : null)).then((d) => { const a = (d?.addons || []).find((x: { id: string }) => x.id === "dispatch"); if (a) setAddon({ priceCents: a.priceCents, purchasable: Boolean(a.purchasable), isOwner: true }); }).catch(() => undefined); }, [product]);
+  const unlock = async () => { setBusy(true); const r = await fetch("/api/billing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "checkout", addon: "dispatch" }) }); const j = await r.json().catch(() => ({})); setBusy(false); if (!r.ok || !j.url) { window.alert(j.error || "Only an owner can add Dispatch, and Stripe has to be connected."); return; } window.location.href = j.url; };
   if (!p) return null;
   return (
     <div className="productGateShell">
@@ -21773,8 +21777,10 @@ function CyncroProductGate({ product, onBack }: { product: CyncroProduct; onBack
         <div className="productGateLock">
           <span className="productGateLockIcon">🔒</span>
           <div>
-            <b>Not on this company's plan yet</b>
-            <p>Cyncro CRM and Dispatch are live for every company today. This product is rolling out next; ask Cyncro to switch it on and it appears here, sharing your contacts, calendar and team.</p>
+            <b>{product === "dispatch" ? "Add Dispatch to your plan" : "Not on this company's plan yet"}</b>
+            {product === "dispatch"
+              ? <p>Dispatch is a paid add-on{addon ? ` at ${(addon.priceCents / 100).toLocaleString()}/mo` : ""}. It shares your contacts, calendar and team; nothing extra to install. {addon?.purchasable ? <button className="coSave productGateUnlock" disabled={busy} onClick={() => void unlock()}>{busy ? "Opening…" : "Unlock Dispatch"}</button> : <span>An owner can add it under Cyncro CRM → Team Access → Billing once payments are connected.</span>}</p>
+              : <p>Cyncro CRM is live for every company today. This product is rolling out next; ask Cyncro to switch it on and it appears here, sharing your contacts, calendar and team.</p>}
           </div>
         </div>
         <div className="productGateFeatures">

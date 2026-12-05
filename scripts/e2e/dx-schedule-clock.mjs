@@ -1,8 +1,9 @@
 import { chromium } from "playwright-core";
+import { unlockDispatch } from "./_unlock.mjs";
 const BASE="http://127.0.0.1:5177"; const stamp=Date.now(); const OUT=process.env.OUT||".";
 let pass=0, fail=0; const check=(n,ok,x="")=>{(ok?pass++:fail++);console.log(`${ok?"PASS":"FAIL"} ${n}${x?" — "+x:""}`)};
 async function api(p,init={},cookie=""){const r=await fetch(BASE+p,{...init,headers:{"Content-Type":"application/json",...(cookie?{Cookie:cookie}:{})}});let b=null;try{b=await r.json()}catch{}return{r,b,cookie:(r.headers.get("set-cookie")||"").split(";")[0]}}
-const s=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`SC ${stamp}`,displayName:"SC",email:`sc+${stamp}@example.com`,password:"Password123!"})}); const c=s.cookie; check("signup",s.r.ok);
+const s=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`SC ${stamp}`,displayName:"SC",email:`sc+${stamp}@example.com`,password:"Password123!"})}); await unlockDispatch(BASE, s.b.tenantId); const c=s.cookie; check("signup",s.r.ok);
 const cust=await api("/api/dispatch/customers",{method:"POST",body:JSON.stringify({name:`Sched Cust ${stamp}`})},c);
 const tech=await api("/api/dispatch/technicians",{method:"POST",body:JSON.stringify({name:"Test Technician",hourlyRate:50})},c);
 const at=new Date(); at.setHours(10,0,0,0); if(at<new Date()) at.setDate(at.getDate()+1);

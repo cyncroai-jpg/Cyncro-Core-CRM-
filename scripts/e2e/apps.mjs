@@ -1,14 +1,20 @@
 // Per-company app switches at launch: CRM + Dispatch for everyone, other products locked until the platform owner unlocks them.
 import { chromium } from "playwright-core";
+import { unlockDispatch, lockDispatch } from "./_unlock.mjs";
 const BASE="http://127.0.0.1:5177"; const stamp=Date.now(); const OUT=process.env.OUT||".";
 let pass=0, fail=0; const check=(n,ok,x="")=>{(ok?pass++:fail++);console.log(`${ok?"PASS":"FAIL"} ${n}${x?" — "+x:""}`)};
 async function api(p,init={},cookie=""){const r=await fetch(BASE+p,{...init,headers:{"Content-Type":"application/json",...(cookie?{Cookie:cookie}:{})}});let b=null;try{b=await r.json()}catch{}return{r,b,cookie:(r.headers.get("set-cookie")||"").split(";")[0]}}
 const su=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`HVAC Co ${stamp}`,displayName:"Hal",email:`hal+${stamp}@example.com`,password:"Password123!"})}); const A=su.cookie;
 const s0=(await api("/api/tenants/settings",{},A)).b;
-check("new company starts with CRM + Dispatch (messages + growth inside the CRM), nothing else", JSON.stringify([...s0.settings.apps].sort())===JSON.stringify(["dispatch","growth","messages"]) && JSON.stringify([...s0.settings.appsAvailable].sort())===JSON.stringify(["dispatch","growth","messages"]) && s0.platformOwner===false, JSON.stringify(s0.settings.apps));
+check("new company starts with the CRM only (messages + growth live inside it); Dispatch is a paid add-on", JSON.stringify([...s0.settings.apps].sort())===JSON.stringify(["growth","messages"]) && !s0.settings.appsAvailable.includes("dispatch") && s0.platformOwner===false, JSON.stringify(s0.settings));
 const st=await api("/api/tenants/settings",{method:"PATCH",body:JSON.stringify({settings:{apps:["dispatch","dispute","automotive","bogus"],appsAvailable:["dispatch","dispute","automotive","apex"]}})},A);
-check("company owner can't unlock Dispute/Automotive or widen availability", JSON.stringify(st.b.settings.apps)===JSON.stringify(["dispatch"]) && JSON.stringify([...st.b.settings.appsAvailable].sort())===JSON.stringify(["dispatch","growth","messages"]), JSON.stringify(st.b.settings));
-check("owner can switch Dispatch off and on", JSON.stringify((await api("/api/tenants/settings",{method:"PATCH",body:JSON.stringify({settings:{apps:["growth"]}})},A)).b.settings.apps)===JSON.stringify(["growth"]) && (await api("/api/tenants/settings",{method:"PATCH",body:JSON.stringify({settings:{apps:["dispatch","growth","messages"]}})},A)).b.settings.apps.includes("dispatch"));
+check("company owner can't switch on Dispatch, Dispute or Automotive by hand", st.b.settings.apps.length===0 && !st.b.settings.appsAvailable.includes("dispatch"), JSON.stringify(st.b.settings.apps));
+check("Dispatch API refuses before paying", (await api("/api/dispatch/jobs",{},A)).r.status===403);
+await unlockDispatch(BASE, su.b.tenantId);
+const paid=(await api("/api/tenants/settings",{},A)).b.settings;
+check("paying for the add-on unlocks Dispatch immediately", paid.apps.includes("dispatch") && paid.appsAvailable.includes("dispatch") && (await api("/api/billing",{},A)).b.state.addons.includes("dispatch"), JSON.stringify(paid.apps));
+check("Dispatch API opens after paying", (await api("/api/dispatch/jobs",{},A)).r.ok);
+await api("/api/tenants/settings",{method:"PATCH",body:JSON.stringify({settings:{apps:["growth","messages"]}})},A);
 const browser=await chromium.launch({executablePath:"/opt/pw-browsers/chromium",headless:true,args:["--no-sandbox"]}); const errors=[];
 const ctx=await browser.newContext({viewport:{width:1500,height:1000}}); await ctx.addCookies([{name:"cyncro_session",value:A.split("=")[1],domain:"127.0.0.1",path:"/"}]);
 const page=await ctx.newPage(); page.on("pageerror",e=>errors.push(e.message)); page.on("dialog",d=>d.accept());
@@ -19,8 +25,12 @@ await page.goto(`${BASE}/#dispute`,{waitUntil:"load"}); await page.waitForTimeou
 check("dispute is gated with the 'not on your plan yet' message", await page.locator(".productGateShell").count()===1 && (await page.textContent(".productGateLock")).includes("Not on this company's plan yet"));
 await page.screenshot({path:`${OUT}/apps-gate.png`});
 await page.goto(`${BASE}/#dispatch`,{waitUntil:"load"}); await page.waitForTimeout(2000);
-check("dispatch opens", await page.locator(".productGateShell").count()===0);
+check("dispatch opens once paid", await page.locator(".productGateShell").count()===0);
 await page.goto(`${BASE}/#crm/team-access`,{waitUntil:"load"}); await page.waitForTimeout(2000);
-check("settings show only the 3 available app toggles plus the rollout note", await page.locator(".coApp").count()===3 && await page.locator(".coAppsNote").count()===1);
+check("settings show the 3 available app toggles plus the rollout note", await page.locator(".coApp").count()===3 && await page.locator(".coAppsNote").count()===1);
+await lockDispatch(BASE, su.b.tenantId);
+await page.goto(`${BASE}/#dispatch`,{waitUntil:"load"}); await page.reload({waitUntil:"load"}); await page.waitForTimeout(2500);
+check("after the add-on ends, Dispatch is gated with the Add Dispatch message", await page.locator(".productGateShell").count()===1 && (await page.textContent(".productGateLock")).includes("Add Dispatch to your plan"));
+await page.screenshot({path:`${OUT}/apps-dispatch-gate.png`});
 check("no page errors", errors.length===0, errors.join(" | "));
 await browser.close(); console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail?1:0);

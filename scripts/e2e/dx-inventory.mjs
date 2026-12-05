@@ -1,5 +1,6 @@
 // Dispatch inventory: photo scan (mocked AI unless REAL=1), confirm, manual add/edit/delete, dashboard tile.
 import { chromium } from "playwright-core";
+import { unlockDispatch } from "./_unlock.mjs";
 import http from "node:http";
 import sharp from "sharp";
 const BASE="http://127.0.0.1:5177"; const stamp=Date.now(); const OUT=process.env.OUT||".";
@@ -13,7 +14,7 @@ const mock=http.createServer((req,res)=>{let body="";req.on("data",c=>body+=c);r
   res.end(JSON.stringify({stop_reason:"end_turn",content:[{type:"text",text:'Here is what I found:\n```json\n{"summary":"Truck shelf with plumbing fittings and gloves.","items":[{"name":"PVC elbow 3/4in","category":"parts","quantity":12,"unit":"each","brand":"Charlotte","size":"3/4in","condition":"new","confidence":"high","notes":""},{"name":"Nitrile gloves","category":"SAFETY","quantity":2,"unit":"box","brand":"","size":"L","condition":"opened","confidence":"medium","notes":"one box partial"},{"name":"","category":"OTHER","quantity":1},{"name":"Cordless drill","category":"tools","quantity":1,"unit":"each","brand":"DeWalt","size":"20V","condition":"used","confidence":"low","notes":"battery not visible"}]}\n```'}]}));});});
 await new Promise(r=>mock.listen(5199,"127.0.0.1",r));
 
-const s=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`DX ${stamp}`,displayName:"DX",email:`dx+${stamp}@example.com`,password:"Password123!"})});
+const s=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`DX ${stamp}`,displayName:"DX",email:`dx+${stamp}@example.com`,password:"Password123!"})}); await unlockDispatch(BASE, s.b.tenantId);
 const c=s.cookie; check("signup",s.r.ok);
 { const old=(await api("/api/dispatch/inventory",{},c)).b?.items||[]; if(old.length) await api(`/api/dispatch/inventory?ids=${old.map(i=>i.id).join(",")}`,{method:"DELETE"},c); }
 // A synthetic "shelf" photo with readable labels.

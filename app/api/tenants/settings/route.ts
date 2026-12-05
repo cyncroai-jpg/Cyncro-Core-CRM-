@@ -2,7 +2,7 @@
 import { coreDb, ensureCoreSchema } from "@/lib/core/db";
 import { requireTenant, isPlatformOwner } from "@/lib/core/tenantAuth";
 import { effectiveBranding } from "@/lib/core/agency";
-import { companySettings, parseSettingsWithApps } from "@/lib/core/companySettings";
+import { companySettings, parseSettingsWithApps, storedCompanySettings } from "@/lib/core/companySettings";
 
 export async function GET(request: Request) {
   try {
@@ -24,7 +24,7 @@ export async function PATCH(request: Request) {
     if (tenant instanceof Response) return tenant;
     if (tenant.role !== "OWNER" && tenant.role !== "ADMIN") return Response.json({ error: "Only an owner or admin can change company settings." }, { status: 403 });
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-    const current = await companySettings(tenant.tenantId);
+    const current = await storedCompanySettings(tenant.tenantId);
     const patch = { ...(body.settings && typeof body.settings === "object" ? (body.settings as Record<string, unknown>) : {}) };
     if (!(await isPlatformOwner(request))) delete patch.appsAvailable; // which products a company may use is a platform decision
     const next = parseSettingsWithApps({ ...current, ...patch });

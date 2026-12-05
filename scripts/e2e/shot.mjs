@@ -1,7 +1,8 @@
 import { chromium } from "playwright-core";
+import { unlockDispatch } from "./_unlock.mjs";
 const BASE="http://127.0.0.1:5177"; const OUT=process.env.OUT; const stamp=Date.now();
 async function api(p,init={},cookie=""){const r=await fetch(BASE+p,{...init,headers:{"Content-Type":"application/json",...(cookie?{Cookie:cookie}:{}),...(init.headers||{})}});let b=null;try{b=await r.json()}catch{}return{r,b,cookie:(r.headers.get("set-cookie")||"").split(";")[0]}}
-const s=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`Shot ${stamp}`,displayName:"Shot",email:`shot+${stamp}@example.com`,password:"Password123!"})});
+const s=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`Shot ${stamp}`,displayName:"Shot",email:`shot+${stamp}@example.com`,password:"Password123!"})}); await unlockDispatch(BASE, s.b.tenantId);
 const c=s.cookie;
 const et=await api("/api/calendar/event-types",{method:"POST",body:JSON.stringify({name:"Consultation",slug:`consult-${stamp}`,durationMinutes:30})},c);
 const day=new Date();day.setDate(day.getDate()+0);

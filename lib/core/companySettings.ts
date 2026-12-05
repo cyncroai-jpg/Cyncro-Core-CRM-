@@ -1,5 +1,6 @@
 /** Per-company settings stored on tenants.settings_json. */
 import { coreDb } from "@/lib/core/db";
+import { entitledAddons } from "@/lib/core/billing";
 
 export type BusinessHours = { days: number[]; start: string; end: string };
 export type CompanySettings = {
@@ -15,7 +16,9 @@ export type CompanySettings = {
   /** Products this company may switch on. Only the platform owner widens it; launch default is CRM + Dispatch (Messages and Growth live inside the CRM). */
   appsAvailable: string[];
 };
-export const LAUNCH_APPS = ["dispatch", "messages", "growth"] as const;
+export const LAUNCH_APPS = ["messages", "growth"] as const;
+/** Apps that are paid add-ons: a company gets them by paying (tenant_addons) or by the platform owner unlocking them. */
+export const PAID_APPS = ["dispatch"] as const;
 export const ALL_APPS = ["dispatch", "dispute", "automotive", "apex", "prime", "messages", "growth"] as const;
 export const DEFAULT_SETTINGS: CompanySettings = {
   timezone: "America/New_York", businessHours: { days: [1, 2, 3, 4, 5], start: "09:00", end: "17:00" }, logoUrl: "", phone: "", website: "", address: "",
@@ -57,9 +60,19 @@ export function parseSettingsWithApps(raw: unknown): CompanySettings {
   const on = Array.isArray(o.apps) ? (ALL_APPS as readonly string[]).filter((a) => (o.apps as unknown[]).includes(a)) : [...available];
   return { ...s, appsAvailable: available, apps: on.filter((a) => available.includes(a)) };
 }
-export async function companySettings(tenantId: string): Promise<CompanySettings> {
+/** The settings exactly as stored, without paid entitlements mixed in. Use this as the base when saving, so a paid add-on never leaks into the stored allow-list. */
+export async function storedCompanySettings(tenantId: string): Promise<CompanySettings> {
   const row = await coreDb().prepare("SELECT settings_json FROM tenants WHERE id=?").bind(tenantId).first<{ settings_json: string | null }>();
   return parseSettingsWithApps(row?.settings_json);
+}
+export async function companySettings(tenantId: string): Promise<CompanySettings> {
+  const row = await coreDb().prepare("SELECT settings_json FROM tenants WHERE id=?").bind(tenantId).first<{ settings_json: string | null }>();
+  const s = parseSettingsWithApps(row?.settings_json);
+  const paid = await entitledAddons(tenantId).catch(() => [] as string[]);
+  const available = [...new Set([...s.appsAvailable, ...paid])];
+  // A paid add-on is on as soon as it's paid for; everything else keeps the company's own on/off choice.
+  const apps = [...new Set([...s.apps.filter((a) => available.includes(a)), ...paid])];
+  return { ...s, appsAvailable: available, apps };
 }
 
 /** Local wall-clock parts for a moment in the company's timezone. */

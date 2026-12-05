@@ -1,8 +1,9 @@
 import { chromium } from "playwright-core";
+import { unlockDispatch } from "./_unlock.mjs";
 const BASE="http://127.0.0.1:5177"; const stamp=Date.now(); const OUT=process.env.OUT||".";
 let pass=0, fail=0; const check=(n,ok,x="")=>{(ok?pass++:fail++);console.log(`${ok?"PASS":"FAIL"} ${n}${x?" — "+x:""}`)};
 async function api(p,init={},cookie=""){const r=await fetch(BASE+p,{...init,headers:{"Content-Type":"application/json",...(cookie?{Cookie:cookie}:{})}});let b=null;try{b=await r.json()}catch{}return{r,b,cookie:(r.headers.get("set-cookie")||"").split(";")[0]}}
-const s=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`WO ${stamp}`,displayName:"WO",email:`wo+${stamp}@example.com`,password:"Password123!"})});
+const s=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`WO ${stamp}`,displayName:"WO",email:`wo+${stamp}@example.com`,password:"Password123!"})}); await unlockDispatch(BASE, s.b.tenantId);
 const c=s.cookie; check("signup",s.r.ok);
 // fresh customer + job so the test is independent of shared state
 const cust=await api("/api/dispatch/customers",{method:"POST",body:JSON.stringify({name:`Ada Test ${stamp}`,phone:"+18135550100",email:`ada+${stamp}@example.com`})},c);
@@ -16,7 +17,7 @@ const browser=await chromium.launch({executablePath:"/opt/pw-browsers/chromium",
 const ctx=await browser.newContext({viewport:{width:1600,height:1000}});
 await ctx.addCookies([{name:"cyncro_session",value:c.split("=")[1],domain:"127.0.0.1",path:"/"}]);
 const page=await ctx.newPage(); const errors=[]; page.on("pageerror",e=>errors.push(e.message)); page.on("dialog",d=>d.accept());
-await page.goto(`${BASE}/#dispatch/work-orders`,{waitUntil:"networkidle"}); await page.waitForTimeout(1500);
+await page.goto(`${BASE}/#dispatch/work-orders`,{waitUntil:"load"}); await page.waitForTimeout(1500);
 check("work orders view renders", await page.locator(".dxWO").count()===1);
 await page.locator(".dxWO .fxInvSearch input").fill(`Ada Test ${stamp}`); await page.waitForTimeout(300);
 check("search narrows to the new job", await page.locator(".dxWORow").count()===1);

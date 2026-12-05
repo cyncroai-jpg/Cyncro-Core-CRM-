@@ -9,7 +9,7 @@
 import { cleanText, coreDb, ensureCoreSchema } from "@/lib/core/db";
 import { requireTenant } from "@/lib/core/tenantAuth";
 import { clientsOf, createClient, effectiveBranding, grantSupportAccess, isAgency, snapshotApply, snapshotExport } from "@/lib/core/agency";
-import { companySettings, parseSettingsWithApps } from "@/lib/core/companySettings";
+import { companySettings, parseSettingsWithApps, storedCompanySettings } from "@/lib/core/companySettings";
 import { logAuditAction } from "@/lib/core/audit";
 import { syncAgencyQuantity } from "@/lib/core/billing";
 import { KITS, installKit } from "@/lib/snapshots/kits";
@@ -36,7 +36,7 @@ export async function POST(request: Request) {
     const me = { email: tenant.email, userId: tenant.userId, displayName: (await db.prepare("SELECT display_name FROM tenant_members WHERE tenant_id=? AND lower(email)=lower(?)").bind(tenant.tenantId, tenant.email).first<{ display_name: string }>())?.display_name || tenant.email };
     if (body.action === "enable") {
       if (tenant.role !== "OWNER") return Response.json({ error: "Only an owner can turn on agency mode." }, { status: 403 });
-      const current = await companySettings(tenant.tenantId);
+      const current = await storedCompanySettings(tenant.tenantId);
       const next = parseSettingsWithApps({ ...current, agency: true, brandName: body.brandName !== undefined ? String(body.brandName) : current.brandName, whiteLabel: body.whiteLabel !== undefined ? Boolean(body.whiteLabel) : current.whiteLabel });
       await db.prepare("UPDATE tenants SET settings_json=?, updated_at=? WHERE id=?").bind(JSON.stringify(next), new Date().toISOString(), tenant.tenantId).run();
       return Response.json({ enabled: true, settings: next });

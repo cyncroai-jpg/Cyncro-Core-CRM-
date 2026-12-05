@@ -1,8 +1,9 @@
+import { unlockDispatch } from "./_unlock.mjs";
 // Starter kits install real records; product events (dispatch job, dispute round) fire automations.
 const BASE="http://127.0.0.1:5177"; const stamp=Date.now();
 let pass=0, fail=0; const check=(n,ok,x="")=>{(ok?pass++:fail++);console.log(`${ok?"PASS":"FAIL"} ${n}${x?" — "+x:""}`)};
 async function api(p,init={},cookie=""){const r=await fetch(BASE+p,{...init,headers:{"Content-Type":"application/json",...(cookie?{Cookie:cookie}:{})}});let b=null;try{b=await r.json()}catch{}return{r,b,cookie:(r.headers.get("set-cookie")||"").split(";")[0]}}
-const su=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`Kit Co ${stamp}`,displayName:"Kim Owner",email:`kim+${stamp}@example.com`,password:"Password123!"})}); const A=su.cookie;
+const su=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`Kit Co ${stamp}`,displayName:"Kim Owner",email:`kim+${stamp}@example.com`,password:"Password123!"})}); await unlockDispatch(BASE, su.b.tenantId); const A=su.cookie;
 const kits=(await api("/api/crm/kits",{},A)).b.kits;
 check("four starter kits listed with counts", kits.length===4 && kits.every(k=>k.counts.workflows>=3 && k.counts.stages>=5), JSON.stringify(kits.map(k=>k.key)));
 const inst=await api("/api/crm/kits",{method:"POST",body:JSON.stringify({key:"field_service"})},A);

@@ -1,9 +1,10 @@
 // Single customer record: product customers link to one CRM contact; the contact page shows everything across products.
 import { chromium } from "playwright-core";
+import { unlockDispatch } from "./_unlock.mjs";
 const BASE="http://127.0.0.1:5177"; const stamp=Date.now(); const OUT=process.env.OUT||".";
 let pass=0, fail=0; const check=(n,ok,x="")=>{(ok?pass++:fail++);console.log(`${ok?"PASS":"FAIL"} ${n}${x?" — "+x:""}`)};
 async function api(p,init={},cookie=""){const r=await fetch(BASE+p,{...init,headers:{"Content-Type":"application/json",...(cookie?{Cookie:cookie}:{})}});let b=null;try{b=await r.json()}catch{}return{r,b,cookie:(r.headers.get("set-cookie")||"").split(";")[0]}}
-const su=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`One Co ${stamp}`,displayName:"Uma",email:`uma+${stamp}@example.com`,password:"Password123!"})}); const A=su.cookie;
+const su=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`One Co ${stamp}`,displayName:"Uma",email:`uma+${stamp}@example.com`,password:"Password123!"})}); await unlockDispatch(BASE, su.b.tenantId); const A=su.cookie;
 const email=`sam+${stamp}@example.com`;
 const dc=await api("/api/dispatch/customers",{method:"POST",body:JSON.stringify({name:`Sam Customer ${stamp}`,email,phone:"5550104444",address:"9 Oak St"})},A);
 check("dispatch customer creates and links a CRM contact", dc.r.status===201 && dc.b.contactId, JSON.stringify(dc.b));

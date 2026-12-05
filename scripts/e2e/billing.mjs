@@ -55,6 +55,18 @@ check("invoice.paid → ACTIVE again", (await api("/api/billing",{},A)).b.state.
 await hook({id:`evt_del_${stamp}`,type:"customer.subscription.deleted",data:{object:{...subState,status:"canceled"}}});
 g=(await api("/api/billing",{},A)).b;
 check("subscription.deleted → back to Starter seats, trial still running", g.state.plan==="starter" && g.state.seats===3 && g.state.status==="TRIALING", JSON.stringify(g.state));
+// Dispatch add-on
+const ac=await api("/api/billing",{method:"POST",body:JSON.stringify({action:"checkout",addon:"dispatch"})},A);
+const acs=seen.filter(s=>s.url==="/v1/checkout/sessions").pop();
+check("add-on checkout uses the Dispatch price and addon metadata", ac.r.ok && acs?.form["line_items[0][price]"]==="price_dispatch" && acs.form["subscription_data[metadata][addon]"]==="dispatch" && acs.form.success_url.includes("#dispatch"), JSON.stringify(acs?.form));
+check("unknown add-on rejected", (await api("/api/billing",{method:"POST",body:JSON.stringify({action:"checkout",addon:"jetpack"})},A)).r.status===400);
+check("Dispatch locked before the add-on", !(await api("/api/billing",{},A)).b.state.addons.includes("dispatch") && (await api("/api/dispatch/jobs",{},A)).r.status===403);
+const ASUB=`sub_addon_${stamp}`;
+await hook({id:`evt_addon_${stamp}`,type:"customer.subscription.created",data:{object:{id:ASUB,customer:CUS,status:"active",current_period_end:Math.floor(Date.now()/1000)+30*86400,items:{data:[{price:{id:"price_dispatch",unit_amount:24900}}]},metadata:{tenant_id:tenantId,addon:"dispatch"}}}});
+g=(await api("/api/billing",{},A)).b;
+check("add-on subscription unlocks Dispatch without touching the plan", g.state.addons.includes("dispatch") && g.state.plan==="starter" && g.addons.find(a=>a.id==="dispatch").active===true && (await api("/api/dispatch/jobs",{},A)).r.ok, JSON.stringify({addons:g.state.addons,plan:g.state.plan}));
+await hook({id:`evt_addon_del_${stamp}`,type:"customer.subscription.deleted",data:{object:{id:ASUB,customer:CUS,status:"canceled",items:{data:[{price:{id:"price_dispatch"}}]},metadata:{tenant_id:tenantId,addon:"dispatch"}}}});
+check("ending the add-on locks Dispatch again, plan unchanged", !(await api("/api/billing",{},A)).b.state.addons.includes("dispatch") && (await api("/api/billing",{},A)).b.state.plan==="starter" && (await api("/api/dispatch/jobs",{},A)).r.status===403);
 const inv=(n)=>api("/api/tenants",{method:"POST",body:JSON.stringify({action:"invite",tenantId,inviteEmail:`mate${n}+${stamp}@example.com`,inviteRole:"USER",inviteDisplayName:`Mate ${n}`})},A);
 check("2nd and 3rd seat fill", (await inv(1)).r.ok && (await inv(2)).r.ok);
 const full=await inv(3);
@@ -78,11 +90,11 @@ const browser=await chromium.launch({executablePath:"/opt/pw-browsers/chromium",
 const ctx=await browser.newContext({viewport:{width:1500,height:1000}}); await ctx.addCookies([{name:"cyncro_session",value:A.split("=")[1],domain:"127.0.0.1",path:"/"}]);
 const page=await ctx.newPage(); page.on("pageerror",e=>errors.push(e.message));
 await page.goto(`${BASE}/#crm/team-access`,{waitUntil:"networkidle"}); await page.locator(".wlActions .cyAiMini").click({timeout:1500}).catch(()=>{}); await page.waitForTimeout(1800);
-check("billing panel shows expired state + 3 plans", await page.locator(".billingPanel").count()===1 && (await page.locator(".billingPanel h2").first().textContent()).includes("has ended") && await page.locator(".billPlan").count()===3 && await page.locator(".billNote.danger").count()===1);
+check("billing panel shows expired state + 3 plans", await page.locator(".billingPanel").count()===1 && (await page.locator(".billingPanel h2").first().textContent()).includes("has ended") && await page.locator(".billPlan").count()===4 && await page.locator(".billPlan.addon").count()===1 && await page.locator(".billNote.danger").count()===1);
 await page.screenshot({path:`${OUT}/bill-expired.png`,fullPage:true});
 const ctx2=await browser.newContext({viewport:{width:1500,height:1000}}); await ctx2.addCookies([{name:"cyncro_session",value:su2.cookie.split("=")[1],domain:"127.0.0.1",path:"/"}]);
 const p2=await ctx2.newPage(); p2.on("pageerror",e=>errors.push(e.message)); await p2.goto(`${BASE}/#crm/team-access`,{waitUntil:"networkidle"}); await p2.locator(".wlActions .cyAiMini").click({timeout:1500}).catch(()=>{}); await p2.waitForTimeout(1800);
-check("fresh company sees trial countdown and Choose buttons", (await p2.locator(".billingPanel h2").first().textContent()).includes("14 days left") && await p2.locator(".billPlan .coSave").count()===3);
+check("fresh company sees trial countdown and Choose buttons", (await p2.locator(".billingPanel h2").first().textContent()).includes("14 days left") && await p2.locator(".billPlan .coSave").count()===4);
 await p2.screenshot({path:`${OUT}/bill-trial.png`});
 check("no page errors", errors.length===0, errors.join(" | "));
 await browser.close(); mock.close();

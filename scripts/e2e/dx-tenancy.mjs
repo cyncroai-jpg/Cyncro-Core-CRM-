@@ -1,8 +1,9 @@
+import { unlockDispatch } from "./_unlock.mjs";
 // Two companies must never see each other's dispatch data.
 const BASE="http://127.0.0.1:5177"; const stamp=Date.now();
 let pass=0, fail=0; const check=(n,ok,x="")=>{(ok?pass++:fail++);console.log(`${ok?"PASS":"FAIL"} ${n}${x?" — "+x:""}`)};
 async function api(p,init={},cookie=""){const r=await fetch(BASE+p,{...init,headers:{"Content-Type":"application/json",...(cookie?{Cookie:cookie}:{})}});let b=null;try{b=await r.json()}catch{}return{r,b,cookie:(r.headers.get("set-cookie")||"").split(";")[0]}}
-const mk=async(n)=>(await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`${n} ${stamp}`,displayName:n,email:`${n.toLowerCase()}+${stamp}@example.com`,password:"Password123!"})})).cookie;
+const mk=async(n)=>{const s=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`${n} ${stamp}`,displayName:n,email:`${n.toLowerCase()}+${stamp}@example.com`,password:"Password123!"})}); await unlockDispatch(BASE, s.b.tenantId); return s.cookie;};
 const A=await mk("Alpha"), B=await mk("Bravo");
 const ca=await api("/api/dispatch/customers",{method:"POST",body:JSON.stringify({name:"Alpha Customer",address:"1 Alpha St, Tampa, FL"})},A);
 check("A creates customer",ca.r.status===201);

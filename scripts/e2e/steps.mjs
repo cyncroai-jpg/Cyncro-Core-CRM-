@@ -1,8 +1,9 @@
+import { unlockDispatch } from "./_unlock.mjs";
 // New automation steps: CREATE_INVOICE and CREATE_JOB run from a won deal.
 const BASE="http://127.0.0.1:5177"; const stamp=Date.now();
 let pass=0, fail=0; const check=(n,ok,x="")=>{(ok?pass++:fail++);console.log(`${ok?"PASS":"FAIL"} ${n}${x?" — "+x:""}`)};
 async function api(p,init={},cookie=""){const r=await fetch(BASE+p,{...init,headers:{"Content-Type":"application/json",...(cookie?{Cookie:cookie}:{})}});let b=null;try{b=await r.json()}catch{}return{r,b,cookie:(r.headers.get("set-cookie")||"").split(";")[0]}}
-const su=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`Steps Co ${stamp}`,displayName:"Stu",email:`stu+${stamp}@example.com`,password:"Password123!"})}); const A=su.cookie;
+const su=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`Steps Co ${stamp}`,displayName:"Stu",email:`stu+${stamp}@example.com`,password:"Password123!"})}); await unlockDispatch(BASE, su.b.tenantId); const A=su.cookie;
 const meta=(await api("/api/crm/automations",{},A)).b;
 check("builder lists the new step types", (meta.stepTypes||[]).some(t=>t[0]==="CREATE_INVOICE") && (meta.stepTypes||[]).some(t=>t[0]==="CREATE_JOB"));
 const wf=await api("/api/crm/automations",{method:"POST",body:JSON.stringify({name:`Won → invoice + job ${stamp}`,trigger:"DEAL_WON",steps:[{type:"CREATE_INVOICE",description:"{{deal.name}} · {{amount}}",dueInDays:5},{type:"CREATE_JOB",serviceType:"Install",inDays:2,revenueDollars:4000},{type:"ADD_TAG",tag:"customer"}]})},A);

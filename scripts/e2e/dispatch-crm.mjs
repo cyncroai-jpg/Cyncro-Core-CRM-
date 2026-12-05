@@ -1,9 +1,10 @@
 // Dispatch ↔ CRM: online booking becomes a job, tech events fire automations, completing drafts the invoice, contact page books a job, overview shows field KPIs.
 import { chromium } from "playwright-core";
+import { unlockDispatch } from "./_unlock.mjs";
 const BASE="http://127.0.0.1:5177"; const stamp=Date.now(); const OUT=process.env.OUT||".";
 let pass=0, fail=0; const check=(n,ok,x="")=>{(ok?pass++:fail++);console.log(`${ok?"PASS":"FAIL"} ${n}${x?" — "+x:""}`)};
 async function api(p,init={},cookie=""){const r=await fetch(BASE+p,{...init,headers:{"Content-Type":"application/json",...(cookie?{Cookie:cookie}:{})}});let b=null;try{b=await r.json()}catch{}return{r,b,cookie:(r.headers.get("set-cookie")||"").split(";")[0]}}
-const su=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`Field Co ${stamp}`,displayName:"Fay",email:`fay+${stamp}@example.com`,password:"Password123!"})}); const A=su.cookie;
+const su=await api("/api/tenants/signup",{method:"POST",body:JSON.stringify({tenantName:`Field Co ${stamp}`,displayName:"Fay",email:`fay+${stamp}@example.com`,password:"Password123!"})}); await unlockDispatch(BASE, su.b.tenantId); const A=su.cookie;
 await api("/api/crm/kits",{method:"POST",body:JSON.stringify({key:"field_service"})},A);
 // automations for tech events
 for (const [trig,body] of [["JOB_ASSIGNED","{{job.tech}} is assigned to your {{job.service}}"],["JOB_EN_ROUTE","{{job.tech}} is on the way"],["JOB_RESCHEDULED","Moved to {{job.time}}"]]) await api("/api/crm/automations",{method:"POST",body:JSON.stringify({name:`${trig} ${stamp}`,trigger:trig,steps:[{type:"ADD_NOTE",text:body}]})},A);
@@ -40,10 +41,10 @@ await api("/api/dispatch/jobs",{method:"PATCH",body:JSON.stringify({id:job.id,st
 check("completing again does not duplicate the invoice", (await api("/api/crm/invoices",{},A)).b.invoices.filter(i=>i.client_email===`hal+${stamp}@example.com`).length===1);
 check("across cyncro shows job + invoice on the contact", (await api(`/api/crm/contacts/across?id=${contact.id}`,{},A)).b.jobs.length===1 && (await api(`/api/crm/contacts/across?id=${contact.id}`,{},A)).b.invoices.length===1);
 // 4) dispatch off → booking does not create a job
-await api("/api/tenants/settings",{method:"PATCH",body:JSON.stringify({settings:{apps:["growth"]}})},A);
+const { lockDispatch } = await import("./_unlock.mjs"); await lockDispatch(BASE, su.b.tenantId);
 const bk2=await api("/api/calendar/bookings",{method:"POST",body:JSON.stringify({eventTypeId:est.id,customerName:`Nope Person ${stamp}`,customerEmail:`nope+${stamp}@example.com`,startsAt:new Date(d.getTime()+2*86400000).toISOString(),timezone:"America/New_York",locationMode:"IN_PERSON",meetingAddress:"1 X St"})},A);
 check("with Dispatch switched off, bookings stay calendar-only", bk2.r.status===201 && !((await api("/api/dispatch/jobs",{},A)).b.jobs||[]).some(j=>j.customer_name===`Nope Person ${stamp}`));
-await api("/api/tenants/settings",{method:"PATCH",body:JSON.stringify({settings:{apps:["dispatch","growth"]}})},A);
+await unlockDispatch(BASE, su.b.tenantId);
 // 5) UI: contact page Create job + overview field KPI
 const browser=await chromium.launch({executablePath:"/opt/pw-browsers/chromium",headless:true,args:["--no-sandbox"]}); const errors=[];
 const ctx=await browser.newContext({viewport:{width:1500,height:1000}}); await ctx.addCookies([{name:"cyncro_session",value:A.split("=")[1],domain:"127.0.0.1",path:"/"}]);

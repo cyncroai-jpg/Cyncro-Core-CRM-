@@ -24,13 +24,26 @@ export const PLANS: Record<Plan, { id: Plan; name: string; priceCents: number; s
   agency: { id: "agency", name: "Agency", priceCents: 9700, seats: 10, aiCalls: 1000, blurb: "Per client company, billed to the agency.", perks: ["Everything in Growth for each client", "Agency console: health, bulk setup, support access", "Snapshots pushed to every client", "Your brand on every client workspace", "One invoice for all clients"] },
 };
 const LEGACY: Record<string, Plan> = { pro: "growth", enterprise: "scale" };
+
+/** Paid add-ons: products a company unlocks on top of its plan. Dispatch is the first. Price comes from Stripe (STRIPE_PRICE_DISPATCH); the number here is the list price shown before Stripe confirms. */
+export type Addon = "dispatch";
+export const ADDONS: Record<Addon, { id: Addon; name: string; priceCents: number; blurb: string; perks: string[] }> = {
+  dispatch: { id: "dispatch", name: "Cyncro Dispatch", priceCents: 24900, blurb: "Field service on top of the CRM: jobs, techs, schedule, work orders, invoices.", perks: ["Jobs, technicians and the schedule board", "Work orders, parts and job invoices", "Online bookings become jobs", "Tech events fire your automations", "Up to 10 technicians"] },
+};
+export const isAddon = (x: unknown): x is Addon => typeof x === "string" && x in ADDONS;
 export function normalizePlan(p: string | null | undefined): Plan { const k = String(p || "starter").toLowerCase(); return (PLANS as Record<string, unknown>)[k] ? (k as Plan) : LEGACY[k] || "starter"; }
 
 export function stripeConfig() {
   const e = cf(); const pe = typeof process !== "undefined" ? process.env : ({} as Record<string, string | undefined>);
   const get = (k: string) => e[k] || pe[k] || "";
   const prices: Record<Plan, string> = { starter: get("STRIPE_PRICE_STARTER"), growth: get("STRIPE_PRICE_GROWTH"), scale: get("STRIPE_PRICE_SCALE"), agency: get("STRIPE_PRICE_AGENCY") };
-  return { secret: get("STRIPE_SECRET_KEY"), webhookSecret: get("STRIPE_WEBHOOK_SECRET"), apiBase: (get("STRIPE_API_BASE") || "https://api.stripe.com").replace(/\/$/, ""), prices, configured: Boolean(get("STRIPE_SECRET_KEY")), pricesConfigured: [prices.starter, prices.growth, prices.scale].every(Boolean) };
+  const addonPrices: Record<Addon, string> = { dispatch: get("STRIPE_PRICE_DISPATCH") };
+  return { secret: get("STRIPE_SECRET_KEY"), webhookSecret: get("STRIPE_WEBHOOK_SECRET"), apiBase: (get("STRIPE_API_BASE") || "https://api.stripe.com").replace(/\/$/, ""), prices, addonPrices, configured: Boolean(get("STRIPE_SECRET_KEY")), pricesConfigured: [prices.starter, prices.growth, prices.scale].every(Boolean) };
+}
+export function addonForPrice(priceId: string | undefined, metaAddon?: string | null): Addon | null {
+  const { addonPrices } = stripeConfig();
+  for (const a of Object.keys(addonPrices) as Addon[]) if (priceId && addonPrices[a] && addonPrices[a] === priceId) return a;
+  return isAddon(metaAddon) ? metaAddon : null;
 }
 export function planForPrice(priceId: string | undefined, nickname?: string | null, metaPlan?: string | null): Plan {
   const { prices } = stripeConfig();
@@ -49,7 +62,20 @@ async function stripe<T>(path: string, form?: URLSearchParams, method = "POST"):
 export type BillingState = {
   configured: boolean; pricesConfigured: boolean; plan: Plan; status: BillingStatus; seats: number; seatsUsed: number;
   trialEndsAt: string | null; periodEnd: string | null; cancelAtPeriodEnd: boolean; hasCustomer: boolean; daysLeft: number | null; writable: boolean;
+  /** Paid add-ons currently unlocked (active, trialing or past due but not ended). */
+  addons: Addon[];
 };
+
+/** Add-ons a company is entitled to: paid ones (its own, or its agency's) plus everything for the platform owner's own company. */
+export async function entitledAddons(tenantId: string): Promise<Addon[]> {
+  const db = coreDb();
+  const first = await db.prepare("SELECT id FROM tenants ORDER BY created_at ASC LIMIT 1").first<{ id: string }>();
+  if (first?.id === tenantId) return Object.keys(ADDONS) as Addon[];
+  const t = await db.prepare("SELECT parent_tenant_id FROM tenants WHERE id=?").bind(tenantId).first<{ parent_tenant_id: string | null }>();
+  const owner = t?.parent_tenant_id || tenantId;
+  const { results } = await db.prepare("SELECT DISTINCT addon FROM tenant_addons WHERE tenant_id=? AND status IN ('ACTIVE','TRIALING','PAST_DUE')").bind(owner).all<{ addon: string }>();
+  return results.map((r) => r.addon).filter(isAddon);
+}
 
 /** Everything the app needs to know about a company's subscription, computed from D1 (webhook-fed). */
 export async function billingState(tenantId: string): Promise<BillingState> {
@@ -59,7 +85,7 @@ export async function billingState(tenantId: string): Promise<BillingState> {
     // A client of an agency: the agency's subscription covers it.
     const parent = await billingState(t.parent_tenant_id);
     const used = await db.prepare("SELECT COUNT(*) AS n FROM tenant_members WHERE tenant_id=? AND active=1").bind(tenantId).first<{ n: number }>();
-    return { configured: cfg.configured, pricesConfigured: cfg.pricesConfigured, plan: "agency", status: "AGENCY", seats: Number(t.seats || PLANS.agency.seats), seatsUsed: Number(used?.n || 0), trialEndsAt: null, periodEnd: parent.periodEnd, cancelAtPeriodEnd: parent.cancelAtPeriodEnd, hasCustomer: false, daysLeft: null, writable: parent.writable };
+    return { configured: cfg.configured, pricesConfigured: cfg.pricesConfigured, plan: "agency", status: "AGENCY", seats: Number(t.seats || PLANS.agency.seats), seatsUsed: Number(used?.n || 0), trialEndsAt: null, periodEnd: parent.periodEnd, cancelAtPeriodEnd: parent.cancelAtPeriodEnd, hasCustomer: false, daysLeft: null, writable: parent.writable, addons: parent.addons };
   }
   const sub = await db.prepare("SELECT plan, status, current_period_end, cancel_at_period_end FROM tenant_subscriptions WHERE tenant_id=? ORDER BY updated_at DESC LIMIT 1").bind(tenantId).first<{ plan: string; status: string; current_period_end: string | null; cancel_at_period_end: number | null }>();
   const used = await db.prepare("SELECT COUNT(*) AS n FROM tenant_members WHERE tenant_id=? AND active=1").bind(tenantId).first<{ n: number }>();
@@ -76,7 +102,7 @@ export async function billingState(tenantId: string): Promise<BillingState> {
   const daysLeft = status === "TRIALING" && trialEndsAt ? Math.max(0, Math.ceil((new Date(trialEndsAt).getTime() - Date.now()) / 86_400_000)) : null;
   // Writes stay open unless the trial ran out or the subscription ended, and only once Stripe is actually connected (otherwise nobody could pay).
   const writable = !cfg.configured || !["EXPIRED", "CANCELLED"].includes(status);
-  return { configured: cfg.configured, pricesConfigured: cfg.pricesConfigured, plan, status, seats: Number(t?.seats || PLANS[plan].seats), seatsUsed: Number(used?.n || 0), trialEndsAt, periodEnd: sub?.current_period_end || null, cancelAtPeriodEnd: Boolean(sub?.cancel_at_period_end), hasCustomer: Boolean(t?.stripe_customer_id), daysLeft, writable };
+  return { configured: cfg.configured, pricesConfigured: cfg.pricesConfigured, plan, status, seats: Number(t?.seats || PLANS[plan].seats), seatsUsed: Number(used?.n || 0), trialEndsAt, periodEnd: sub?.current_period_end || null, cancelAtPeriodEnd: Boolean(sub?.cancel_at_period_end), hasCustomer: Boolean(t?.stripe_customer_id), daysLeft, writable, addons: await entitledAddons(tenantId) };
 }
 
 /** Seat check used by invites: false when the plan is full. */
@@ -102,6 +128,17 @@ export async function createCheckout(tenantId: string, email: string, plan: Plan
   const customer = await ensureCustomer(tenantId, email);
   const quantity = plan === "agency" ? Math.max(1, Number((await coreDb().prepare("SELECT COUNT(*) AS n FROM tenants WHERE parent_tenant_id=?").bind(tenantId).first<{ n: number }>())?.n || 0)) : 1;
   const form = new URLSearchParams({ mode: "subscription", customer, "line_items[0][price]": cfg.prices[plan], "line_items[0][quantity]": String(quantity), success_url: `${origin}/#crm/team-access?billing=success`, cancel_url: `${origin}/#crm/team-access?billing=cancelled`, "subscription_data[metadata][tenant_id]": tenantId, "subscription_data[metadata][plan]": plan, "metadata[tenant_id]": tenantId, allow_promotion_codes: "true" });
+  const s = await stripe<{ url: string }>("checkout/sessions", form);
+  return s.url;
+}
+
+/** Stripe Checkout for a paid add-on (its own subscription, so it can be cancelled on its own in the portal). */
+export async function createAddonCheckout(tenantId: string, email: string, addon: Addon, origin: string): Promise<string> {
+  const cfg = stripeConfig();
+  if (!cfg.configured) throw new Error("Stripe isn't connected on this deployment yet.");
+  if (!cfg.addonPrices[addon]) throw new Error(`No Stripe price is set for ${ADDONS[addon].name} (STRIPE_PRICE_${addon.toUpperCase()}).`);
+  const customer = await ensureCustomer(tenantId, email);
+  const form = new URLSearchParams({ mode: "subscription", customer, "line_items[0][price]": cfg.addonPrices[addon], "line_items[0][quantity]": "1", success_url: `${origin}/#dispatch?billing=success`, cancel_url: `${origin}/#crm/team-access?billing=cancelled`, "subscription_data[metadata][tenant_id]": tenantId, "subscription_data[metadata][addon]": addon, "metadata[tenant_id]": tenantId, "metadata[addon]": addon, allow_promotion_codes: "true" });
   const s = await stripe<{ url: string }>("checkout/sessions", form);
   return s.url;
 }
@@ -148,7 +185,18 @@ function mapStatus(s: string): "ACTIVE" | "TRIALING" | "PAST_DUE" | "CANCELLED" 
 }
 async function applySubscription(sub: StripeSub) {
   const db = coreDb(); const tenantId = await tenantForCustomer(sub.customer, sub.metadata); if (!tenantId) return;
-  const item = sub.items?.data?.[0]; const plan = planForPrice(item?.price?.id, item?.price?.nickname, sub.metadata?.plan);
+  // Add-on subscriptions (Dispatch, …) unlock products and never change the plan.
+  const items = sub.items?.data || [];
+  const addonItems = items.filter((i) => addonForPrice(i.price?.id, items.length === 1 ? sub.metadata?.addon : null));
+  for (const i of addonItems) {
+    const addon = addonForPrice(i.price?.id, sub.metadata?.addon)!; const status = mapStatus(sub.status);
+    const end = sub.current_period_end || i.current_period_end;
+    const ex = await db.prepare("SELECT id FROM tenant_addons WHERE stripe_subscription_id=? AND addon=?").bind(sub.id, addon).first<{ id: string }>();
+    if (ex) await db.prepare("UPDATE tenant_addons SET status=?, current_period_end=?, cancel_at_period_end=?, updated_at=? WHERE id=?").bind(status, end ? new Date(end * 1000).toISOString() : null, sub.cancel_at_period_end ? 1 : 0, now(), ex.id).run();
+    else await db.prepare("INSERT INTO tenant_addons (id, tenant_id, addon, stripe_subscription_id, status, current_period_end, cancel_at_period_end, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(), tenantId, addon, sub.id, status, end ? new Date(end * 1000).toISOString() : null, sub.cancel_at_period_end ? 1 : 0, now(), now()).run();
+  }
+  if (addonItems.length === items.length && items.length) return;
+  const item = items.find((i) => !addonItems.includes(i)) || items[0]; const plan = planForPrice(item?.price?.id, item?.price?.nickname, sub.metadata?.plan);
   const status = mapStatus(sub.status);
   const end = sub.current_period_end || item?.current_period_end; const start = sub.current_period_start || item?.current_period_start;
   const existing = await db.prepare("SELECT id FROM tenant_subscriptions WHERE stripe_subscription_id=?").bind(sub.id).first<{ id: string }>();
@@ -175,7 +223,8 @@ export async function handleStripeEvent(event: { id: string; type: string; data:
       await applySubscription(obj as unknown as StripeSub); return `subscription ${event.type.split(".").pop()}`;
     case "invoice.payment_failed": {
       const subId = String(obj.subscription || ""); if (!subId) return "ignored";
-      await db.prepare("UPDATE tenant_subscriptions SET status='PAST_DUE', updated_at=? WHERE stripe_subscription_id=?").bind(now(), subId).run(); return "marked past due";
+      await db.prepare("UPDATE tenant_subscriptions SET status='PAST_DUE', updated_at=? WHERE stripe_subscription_id=?").bind(now(), subId).run();
+      await db.prepare("UPDATE tenant_addons SET status='PAST_DUE', updated_at=? WHERE stripe_subscription_id=?").bind(now(), subId).run(); return "marked past due";
     }
     case "invoice.paid":
     case "invoice.payment_succeeded": {
