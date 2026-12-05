@@ -53,7 +53,17 @@ export async function GET(request: Request) {
         plan: { rate: (plan?.default_rate_bps ?? 2000) / 100, basis: plan?.basis || "PROFIT", residualFlat: (plan?.residual_flat_cents || 0) / 100, notes: plan?.notes || "", set: Boolean(plan) },
         month: { entries: mine.length, revenue_cents: sum((e) => Number(e.revenue_cents)), cost_cents: sum((e) => Number(e.cost_cents)), profit_cents: sum((e) => Number(e.revenue_cents) - Number(e.cost_cents)), payout_cents: sum((e) => Number(e.payout_cents)), paid_cents: sum((e) => (e.status === "PAID" ? Number(e.payout_cents) : 0)), pending_cents: sum((e) => (e.status === "PAID" ? 0 : Number(e.payout_cents))) } };
     });
-    return Response.json({ month, canManage: manage, people, entries, deals, rules, history });
+    if (manage) return Response.json({ month, canManage: manage, canSeeProfit: true, people, entries, deals, rules, history });
+    // Not an owner/admin: strip every number that reveals the company's revenue or profit. What's left is "what I earned".
+    const hideMoney = <T extends Record<string, unknown>>(o: T, keys: string[]) => { const c: Record<string, unknown> = { ...o }; for (const k of keys) delete c[k]; return c; };
+    return Response.json({
+      month, canManage: false, canSeeProfit: false,
+      people: people.map((p) => ({ ...p, month: hideMoney(p.month, ["revenue_cents", "cost_cents", "profit_cents"]) })),
+      entries: entries.map((e) => hideMoney(e, ["revenue_cents", "cost_cents"])),
+      deals: deals.map((d) => hideMoney(d, ["cost_cents", "collected_cents"])),
+      rules: [],
+      history: history.map((h) => hideMoney(h, ["revenue_cents", "profit_cents"])),
+    });
   } catch (error) { console.error("commissions.get_failed", error); return Response.json({ error: "Unable to load commissions." }, { status: 500 }); }
 }
 

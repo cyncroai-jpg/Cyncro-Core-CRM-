@@ -29,8 +29,10 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const jobId = cleanText(url.searchParams.get("jobId"), 80);
     if (jobId) {
-      const profitability = await jobProfitability(t.tenantId, jobId);
-      return Response.json({ profitability });
+      // Per-job profit is for owners and admins; technicians see the job, not the margin.
+      const canSeeProfit = t.role === "OWNER" || t.role === "ADMIN";
+      const profitability = canSeeProfit ? await jobProfitability(t.tenantId, jobId) : null;
+      return Response.json({ profitability, canSeeProfit });
     }
     const { results } = await coreDb().prepare(`
       SELECT i.*, c.name customer_name, j.service_type

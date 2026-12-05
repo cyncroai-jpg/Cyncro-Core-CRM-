@@ -8282,6 +8282,7 @@ type DispatchAnalytics = {
   outstandingCount: number;
   jobsCompletedThisWeek: number;
   techProductivity: DispatchTechProductivity[];
+  canSeeProfit?: boolean;
   profitability: {
     revenueCents: number;
     laborCents: number;
@@ -8289,7 +8290,7 @@ type DispatchAnalytics = {
     profitCents: number;
     marginPct: number;
     jobsIncluded: number;
-  };
+  } | null;
 };
 function money(cents: number) {
   return `$${Math.round(cents / 100).toLocaleString()}`;
@@ -8524,29 +8525,30 @@ function DispatchDashboard({
           </header>
           <div className="profitRing">
             <span>
-              <b>{analytics ? `${analytics.profitability.marginPct}%` : "—"}</b>
+              <b>{analytics?.profitability ? `${analytics.profitability.marginPct}%` : "—"}</b>
               <small>NET MARGIN</small>
             </span>
           </div>
           <div className="profitFacts">
             <span>
               <small>REVENUE</small>
-              <b>{analytics ? money(analytics.profitability.revenueCents) : "—"}</b>
+              <b>{analytics?.profitability ? money(analytics.profitability.revenueCents) : "—"}</b>
             </span>
             <span>
               <small>LABOR</small>
-              <b>{analytics ? money(analytics.profitability.laborCents) : "—"}</b>
+              <b>{analytics?.profitability ? money(analytics.profitability.laborCents) : "—"}</b>
             </span>
             <span>
               <small>MATERIALS</small>
-              <b>{analytics ? money(analytics.profitability.materialsCents) : "—"}</b>
+              <b>{analytics?.profitability ? money(analytics.profitability.materialsCents) : "—"}</b>
             </span>
             <span>
               <small>PROFIT</small>
-              <b>{analytics ? money(analytics.profitability.profitCents) : "—"}</b>
+              <b>{analytics?.profitability ? money(analytics.profitability.profitCents) : "—"}</b>
             </span>
           </div>
-          {analytics && analytics.profitability.jobsIncluded === 0 && (
+          {analytics && analytics.canSeeProfit === false && (<p className="profitNote">Profit numbers are shown to owners and admins only.</p>)}
+          {analytics && analytics.profitability && analytics.profitability.jobsIncluded === 0 && (
             <p className="dispatchPanelEmpty">Based on completed/invoiced jobs — none yet.</p>
           )}
         </section>
@@ -8615,10 +8617,11 @@ function DispatchJobs({
   };
   const materialsCost = materials.reduce((s, m) => s + m.quantity * m.unit_cost_cents, 0);
   const [profitability, setProfitability] = useState<{ revenueCents: number; materialsCents: number; laborCents: number; profitCents: number } | null>(null);
+  const [canSeeJobProfit, setCanSeeJobProfit] = useState(true);
   useEffect(() => {
     if (!job) return;
-    void fetch(`/api/dispatch/invoices?jobId=${encodeURIComponent(job.id)}`).then((r) => (r.ok ? r.json() : null)).then((data: { profitability?: typeof profitability } | null) => {
-      if (data) setProfitability(data.profitability || null);
+    void fetch(`/api/dispatch/invoices?jobId=${encodeURIComponent(job.id)}`).then((r) => (r.ok ? r.json() : null)).then((data: { profitability?: typeof profitability; canSeeProfit?: boolean } | null) => {
+      if (data) { setProfitability(data.profitability || null); setCanSeeJobProfit(data.canSeeProfit !== false); }
     });
   }, [job?.id, materials, timeEntries]);
   const addNote = () => {
@@ -8750,9 +8753,11 @@ function DispatchJobs({
             <div className="jobEconomics">
               {[
                 ["Revenue", job.revenue],
-                ["Labor", `$${((profitability?.laborCents ?? 0) / 100).toLocaleString()}`],
-                ["Materials", `$${((profitability?.materialsCents ?? materialsCost) / 100).toLocaleString()}`],
-                ["Projected profit", `$${((profitability?.profitCents ?? (job.revenueCents - materialsCost)) / 100).toLocaleString()}`],
+                ...(!canSeeJobProfit ? [] : [
+                  ["Labor", `${((profitability?.laborCents ?? 0) / 100).toLocaleString()}`],
+                  ["Materials", `${((profitability?.materialsCents ?? materialsCost) / 100).toLocaleString()}`],
+                  ["Projected profit", `${((profitability?.profitCents ?? (job.revenueCents - materialsCost)) / 100).toLocaleString()}`],
+                ]),
               ].map((item) => (
                 <span key={item[0]}>
                   <small>{item[0]}</small>
@@ -9190,7 +9195,7 @@ function DispatchAnalytics({ onFlash }: { onFlash: (message: string) => void }) 
         {[
           ["WEEKLY BOOKED", money(analytics?.bookedThisWeekCents || 0), "Last 7 days"],
           ["WEEKLY COLLECTED", money(analytics?.collectedCents || 0), "Last 7 days"],
-          ["PROFIT (COMPLETED JOBS)", money(profitability?.profitCents || 0), `${profitability?.marginPct ?? 0}% margin`],
+          ["PROFIT (COMPLETED JOBS)", profitability ? money(profitability.profitCents) : "—", profitability ? `${profitability.marginPct}% margin` : "owners and admins only"],
           ["JOBS COMPLETED THIS WEEK", String(analytics?.jobsCompletedThisWeek ?? 0), ""],
         ].map((i) => (
           <article key={i[0]}>
@@ -10890,8 +10895,9 @@ type CRMOpportunityRow = { id: string; name: string; stage: string; value_cents:
 type CRMRepRow = { rep: string; accounts: number; won: number; revenue_cents: number; commission_cents: number };
 
 function CRMOverviewCommand({
-  crmSummary, recentActivity, onView, onOpenCalendar, onAskAi, onCompleteTask,
+  crmSummary, recentActivity, onView, onOpenCalendar, onAskAi, onCompleteTask, canSeeMoney = true,
 }: {
+  canSeeMoney?: boolean;
   crmSummary: Record<string, number>;
   recentActivity: Record<string, unknown>[];
   onView: (view: CRMView) => void;
@@ -10936,13 +10942,13 @@ function CRMOverviewCommand({
         </div>
       </div>
       <div className="ccKpis">
-        <article><small>OPEN PIPELINE</small><b>{usd(Number(crmSummary.pipeline_cents || 0))}</b><span>{open.length} open deals</span></article>
-        <article><small>WEIGHTED FORECAST</small><b>{usd(weighted)}</b><span>value × probability</span></article>
-        <article><small>CLOSED WON</small><b>{usd(Number(crmSummary.won_cents || 0))}</b><span>{won.length} deals won</span></article>
+        <article><small>OPEN PIPELINE</small><b>{canSeeMoney ? usd(Number(crmSummary.pipeline_cents || 0)) : open.length}</b><span>{canSeeMoney ? `${open.length} open deals` : "open deals"}</span></article>
+        {canSeeMoney && <article><small>WEIGHTED FORECAST</small><b>{usd(weighted)}</b><span>value × probability</span></article>}
+        <article><small>CLOSED WON</small><b>{canSeeMoney ? usd(Number(crmSummary.won_cents || 0)) : won.length}</b><span>{canSeeMoney ? `${won.length} deals won` : "deals won"}</span></article>
         <article><small>WIN RATE</small><b>{winRate == null ? "—" : `${winRate}%`}</b><span>{won.length + lost.length ? `of ${won.length + lost.length} closed` : "no closed deals yet"}</span></article>
         <article><small>CONTACTS · ACCOUNTS</small><b>{crmSummary.contacts || 0} · {crmSummary.accounts || 0}</b><span>in your workspace</span></article>
-        {(Number(crmSummary.deals_open || 0) > 0 || Number(crmSummary.ros_open || 0) > 0 || Number(crmSummary.funded_today || 0) > 0) && <article><small>DEALERSHIP · TODAY</small><b>{crmSummary.funded_today || 0} funded</b><span>{usd(Number(crmSummary.funded_cents || 0))} today · {crmSummary.deals_open || 0} deal{Number(crmSummary.deals_open) === 1 ? "" : "s"} working · {crmSummary.ros_open || 0} RO{Number(crmSummary.ros_open) === 1 ? "" : "s"} open</span></article>}
-        {Number(crmSummary.jobs_today || 0) > 0 && <article><small>FIELD · TODAY</small><b>{crmSummary.jobs_today} job{Number(crmSummary.jobs_today) === 1 ? "" : "s"}</b><span>{crmSummary.techs_out || 0} tech{Number(crmSummary.techs_out) === 1 ? "" : "s"} out · {usd(Number(crmSummary.field_done_cents || 0))} done</span></article>}
+        {(Number(crmSummary.deals_open || 0) > 0 || Number(crmSummary.ros_open || 0) > 0 || Number(crmSummary.funded_today || 0) > 0) && <article><small>DEALERSHIP · TODAY</small><b>{crmSummary.funded_today || 0} funded</b><span>{canSeeMoney ? `${usd(Number(crmSummary.funded_cents || 0))} today · ` : ""}{crmSummary.deals_open || 0} deal{Number(crmSummary.deals_open) === 1 ? "" : "s"} working · {crmSummary.ros_open || 0} RO{Number(crmSummary.ros_open) === 1 ? "" : "s"} open</span></article>}
+        {Number(crmSummary.jobs_today || 0) > 0 && <article><small>FIELD · TODAY</small><b>{crmSummary.jobs_today} job{Number(crmSummary.jobs_today) === 1 ? "" : "s"}</b><span>{crmSummary.techs_out || 0} tech{Number(crmSummary.techs_out) === 1 ? "" : "s"} out{canSeeMoney ? ` · ${usd(Number(crmSummary.field_done_cents || 0))} done` : ""}</span></article>}
       </div>
       <div className="ccGrid3">
         <section className="ccPanel">
@@ -10961,7 +10967,7 @@ function CRMOverviewCommand({
               ))}
               {!stages.length && <div className="ccEmpty">No open deals yet — add an opportunity from Pipeline.</div>}
             </div>
-            {topReps.length > 0 && (
+            {topReps.length > 0 && canSeeMoney && (
               <div className="ccSection" style={{ marginTop: 10 }}>
                 <small>REP LEADERBOARD · WON REVENUE</small>
                 <div className="ccRank">
@@ -11569,6 +11575,7 @@ function UniversalCRM({
 
           {view === "Overview" && (
             <CRMOverviewCommand
+              canSeeMoney={currentAccess.role==="OWNER"||currentAccess.role==="ADMIN"}
               crmSummary={crmSummary}
               recentActivity={recentActivity}
               onView={setView}

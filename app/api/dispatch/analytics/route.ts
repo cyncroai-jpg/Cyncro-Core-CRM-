@@ -106,14 +106,16 @@ export async function GET(request: Request) {
       outstandingCount: outstanding.length,
       jobsCompletedThisWeek: completedThisWeek.length,
       techProductivity,
-      profitability: {
+      canSeeProfit: t.role === "OWNER" || t.role === "ADMIN",
+      // Profit is for owners and admins only. Everyone else gets the counts and their own productivity.
+      profitability: t.role === "OWNER" || t.role === "ADMIN" ? {
         revenueCents,
         laborCents: Math.round(laborCents),
         materialsCents: Math.round(materialsCents),
         profitCents: Math.round(profitCents),
         marginPct: Math.round(marginPct * 10) / 10,
         jobsIncluded: completedAll.length,
-      },
+      } : null,
     });
   } catch (error) {
     console.error("dispatch.analytics.load_failed", error);

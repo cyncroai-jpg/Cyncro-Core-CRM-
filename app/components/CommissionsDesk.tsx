@@ -6,7 +6,7 @@ type Entry = { id: string; month: string; member_email: string; label: string; d
 type Deal = { id: string; name: string; stage: string; value_cents: number; cost_cents: number; collected_cents: number; payment_status: string; commission_rate_bps: number; commission_status: string; assigned_rep: string | null; service_kind: string | null; updated_at: string; account_name: string; logged: number };
 type Rule = { id: string; service_name: string; applies_to: string; percentage_bps: number };
 type Hist = { month: string; revenue_cents: number; profit_cents: number; payout_cents: number; paid_cents: number };
-type Data = { month: string; canManage: boolean; people: Person[]; entries: Entry[]; deals: Deal[]; rules: Rule[]; history: Hist[] };
+type Data = { month: string; canManage: boolean; canSeeProfit?: boolean; people: Person[]; entries: Entry[]; deals: Deal[]; rules: Rule[]; history: Hist[] };
 
 const usd = (c: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(c / 100);
 const usd2 = (c: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(c / 100);
@@ -27,7 +27,7 @@ export function CommissionsDesk({ onFlash }: { onFlash: (m: string) => void }) {
   const people = d?.people || []; const entries = d?.entries || [];
   const byEmail = useMemo(() => Object.fromEntries(people.map((p) => [p.email.toLowerCase(), p])), [people]);
   const name = (email: string) => byEmail[email.toLowerCase()]?.display_name || email;
-  const totals = useMemo(() => people.reduce((a, p) => ({ revenue: a.revenue + p.month.revenue_cents, cost: a.cost + p.month.cost_cents, profit: a.profit + p.month.profit_cents, payout: a.payout + p.month.payout_cents, paid: a.paid + p.month.paid_cents, pending: a.pending + p.month.pending_cents }), { revenue: 0, cost: 0, profit: 0, payout: 0, paid: 0, pending: 0 }), [people]);
+  const totals = useMemo(() => people.reduce((a, p) => ({ revenue: a.revenue + (p.month.revenue_cents || 0), cost: a.cost + (p.month.cost_cents || 0), profit: a.profit + (p.month.profit_cents || 0), payout: a.payout + p.month.payout_cents, paid: a.paid + p.month.paid_cents, pending: a.pending + p.month.pending_cents }), { revenue: 0, cost: 0, profit: 0, payout: 0, paid: 0, pending: 0 }), [people]);
   const call = async (method: string, body?: unknown, qs = "") => { const r = await fetch(`/api/crm/commissions${qs}`, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined }); const j = await r.json().catch(() => ({})); if (!r.ok) { onFlash(j.error || "That didn't save"); return null; } return j; };
   const selected = form.memberEmail ? byEmail[form.memberEmail.toLowerCase()] : undefined;
   const effRate = form.rate !== "" ? Number(form.rate) : selected?.plan.rate ?? 20;
@@ -57,16 +57,19 @@ export function CommissionsDesk({ onFlash }: { onFlash: (m: string) => void }) {
   };
   const assignDeal = async (deal: Deal, updates: Record<string, unknown>) => { const r = await fetch("/api/crm/opportunities", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: deal.id, updates }) }); if (!r.ok) return onFlash("Deal could not be updated"); await load(); };
   const exportCsv = () => {
-    const rows = [["Month", "Person", "For", "Revenue", "Cost", "Profit", "Basis", "Rate %", "Commission", "Status", "Paid at"], ...entries.map((e) => [e.month, name(e.member_email), e.label, (e.revenue_cents / 100).toFixed(2), (e.cost_cents / 100).toFixed(2), ((e.revenue_cents - e.cost_cents) / 100).toFixed(2), e.basis, (e.rate_bps / 100).toFixed(2), (e.payout_cents / 100).toFixed(2), e.status, e.paid_at || ""])];
+    const money = d?.canSeeProfit !== false;
+    const rows = money
+      ? [["Month", "Person", "For", "Revenue", "Cost", "Profit", "Basis", "Rate %", "Commission", "Status", "Paid at"], ...entries.map((e) => [e.month, name(e.member_email), e.label, (e.revenue_cents / 100).toFixed(2), (e.cost_cents / 100).toFixed(2), ((e.revenue_cents - e.cost_cents) / 100).toFixed(2), e.basis, (e.rate_bps / 100).toFixed(2), (e.payout_cents / 100).toFixed(2), e.status, e.paid_at || ""])]
+      : [["Month", "Person", "For", "Basis", "Rate %", "Commission", "Status", "Paid at"], ...entries.map((e) => [e.month, name(e.member_email), e.label, e.basis, (e.rate_bps / 100).toFixed(2), (e.payout_cents / 100).toFixed(2), e.status, e.paid_at || ""])];
     const blob = new Blob([rows.map((r) => r.map((v) => `"${String(v).replaceAll('"', '""')}"`).join(",")).join("\n")], { type: "text/csv" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `commissions-${month}.csv`; a.click(); URL.revokeObjectURL(a.href); onFlash("Commission sheet downloaded");
   };
   if (!d) return <div className="cmDesk"><div className="crmPanel cmLoading">Loading commissions…</div></div>;
-  const manage = d.canManage; const maxHist = Math.max(1, ...d.history.map((h) => Math.max(Number(h.profit_cents), Number(h.payout_cents))));
+  const manage = d.canManage; const seeProfit = d.canSeeProfit !== false; const maxHist = Math.max(1, ...d.history.map((h) => Math.max(Number(h.profit_cents || 0), Number(h.payout_cents))));
   return (
     <div className="cmDesk">
       <section className="crmPanel cmHead">
-        <div><small>{manage ? "COMMISSIONS DESK" : "MY COMMISSIONS"}</small><h2>{monthLabel(month)}</h2><p>{manage ? "Log the month's revenue and cost per person, set anyone's rate, approve, and pay. Every number below comes from what's been logged here." : "What you've earned from logged profit this month. Owners and admins log and pay."}</p></div>
+        <div><small>{manage ? "COMMISSIONS DESK" : "MY COMMISSIONS"}</small><h2>{monthLabel(month)}</h2><p>{manage ? "Log the month's revenue and cost per person, set anyone's rate, approve, and pay. Every number below comes from what's been logged here." : "Your commission for the month: what's been logged for you, what's approved, what's been paid. Owners and admins log and pay."}</p></div>
         <div className="cmMonthNav">
           <button onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month">‹</button>
           <input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
@@ -76,16 +79,21 @@ export function CommissionsDesk({ onFlash }: { onFlash: (m: string) => void }) {
         </div>
       </section>
       <section className="cmKpis">
-        <article><small>REVENUE LOGGED</small><b>{usd(totals.revenue)}</b><span>{entries.length} entr{entries.length === 1 ? "y" : "ies"}</span></article>
-        <article><small>COST</small><b>{usd(totals.cost)}</b><span>what it took to deliver</span></article>
-        <article className="hi"><small>PROFIT</small><b>{usd(totals.profit)}</b><span>{totals.revenue ? `${Math.round((totals.profit / totals.revenue) * 100)}% margin` : "nothing logged yet"}</span></article>
+        {seeProfit ? <>
+          <article><small>REVENUE LOGGED</small><b>{usd(totals.revenue)}</b><span>{entries.length} entr{entries.length === 1 ? "y" : "ies"}</span></article>
+          <article><small>COST</small><b>{usd(totals.cost)}</b><span>what it took to deliver</span></article>
+          <article className="hi"><small>PROFIT</small><b>{usd(totals.profit)}</b><span>{totals.revenue ? `${Math.round((totals.profit / totals.revenue) * 100)}% margin` : "nothing logged yet"}</span></article>
+        </> : <>
+          <article><small>ENTRIES</small><b>{entries.length}</b><span>logged for you this month</span></article>
+          <article className="hi"><small>EARNED</small><b>{usd(totals.payout)}</b><span>commission this month</span></article>
+        </>}
         <article><small>COMMISSION OWED</small><b>{usd(totals.pending)}</b><span>{usd(totals.paid)} already paid</span></article>
       </section>
       {d.history.length > 1 && (
         <section className="crmPanel cmHistory">
-          <div className="crmPanelHead"><div><small>LAST {d.history.length} MONTHS</small><h2>Profit vs commission</h2></div><div className="cmLegend"><i className="p" /> profit <i className="c" /> commission</div></div>
-          <div className="cmBars">{d.history.map((h) => <button key={h.month} className={h.month === month ? "on" : ""} onClick={() => setMonth(h.month)} title={`${monthLabel(h.month)} · profit ${usd(Number(h.profit_cents))} · commission ${usd(Number(h.payout_cents))}`}>
-            <span><i className="p" style={{ height: `${Math.max(2, (Number(h.profit_cents) / maxHist) * 100)}%` }} /><i className="c" style={{ height: `${Math.max(2, (Number(h.payout_cents) / maxHist) * 100)}%` }} /></span><small>{h.month.slice(5)}/{h.month.slice(2, 4)}</small></button>)}</div>
+          <div className="crmPanelHead"><div><small>LAST {d.history.length} MONTHS</small><h2>{seeProfit ? "Profit vs commission" : "Your commission by month"}</h2></div><div className="cmLegend">{seeProfit && <><i className="p" /> profit </>}<i className="c" /> commission</div></div>
+          <div className="cmBars">{d.history.map((h) => <button key={h.month} className={h.month === month ? "on" : ""} onClick={() => setMonth(h.month)} title={`${monthLabel(h.month)}${seeProfit ? ` · profit ${usd(Number(h.profit_cents || 0))}` : ""} · commission ${usd(Number(h.payout_cents))}`}>
+            <span>{seeProfit && <i className="p" style={{ height: `${Math.max(2, (Number(h.profit_cents || 0) / maxHist) * 100)}%` }} />}<i className="c" style={{ height: `${Math.max(2, (Number(h.payout_cents) / maxHist) * 100)}%` }} /></span><small>{h.month.slice(5)}/{h.month.slice(2, 4)}</small></button>)}</div>
         </section>
       )}
       <section className="crmPanel cmPeople">
@@ -102,7 +110,7 @@ export function CommissionsDesk({ onFlash }: { onFlash: (m: string) => void }) {
                   {!e && !p.plan.set && <small className="cmHint">default 20% of profit</small>}
                 </> : <span className="cmRate">{p.plan.rate}% of {p.plan.basis.toLowerCase()}</span>}
               </div>
-              <div className="cmNums"><span><small>PROFIT</small><b>{usd(p.month.profit_cents)}</b></span><span><small>EARNED</small><b>{usd(p.month.payout_cents)}</b></span><span><small>PAID</small><b className={p.month.pending_cents ? "" : "ok"}>{usd(p.month.paid_cents)}</b></span></div>
+              <div className="cmNums">{seeProfit && <span><small>PROFIT</small><b>{usd(p.month.profit_cents || 0)}</b></span>}<span><small>EARNED</small><b>{usd(p.month.payout_cents)}</b></span><span><small>PAID</small><b className={p.month.pending_cents ? "" : "ok"}>{usd(p.month.paid_cents)}</b></span></div>
               <div className="cmPay">{p.month.pending_cents > 0 ? <><b>{usd2(p.month.pending_cents)} owed</b>{manage && <button className="coSave" onClick={() => void payMonth(p)}>Pay {monthLabel(month).split(" ")[0]}</button>}</> : <span className="fxPill green">{p.month.entries ? "ALL PAID" : "NOTHING LOGGED"}</span>}</div>
             </article>); })}
           {!people.length && <p className="cmEmpty">No teammates yet.</p>}
@@ -127,12 +135,12 @@ export function CommissionsDesk({ onFlash }: { onFlash: (m: string) => void }) {
       )}
       <section className="crmPanel cmLedger">
         <div className="crmPanelHead"><div><small>ENTRIES · {monthLabel(month).toUpperCase()}</small><h2>{entries.length ? `${usd(totals.payout)} in commission across ${entries.length} entr${entries.length === 1 ? "y" : "ies"}` : "Nothing logged for this month yet"}</h2></div></div>
-        {entries.length > 0 && <div className="cmTable"><header><span>Person</span><span>For</span><span>Revenue</span><span>Cost</span><span>Rate</span><span>Commission</span><span>Status</span><span /></header>
+        {entries.length > 0 && <div className={`cmTable ${seeProfit ? "" : "noMoney"}`}><header><span>Person</span><span>For</span>{seeProfit && <><span>Revenue</span><span>Cost</span></>}<span>Rate</span><span>Commission</span><span>Status</span><span /></header>
           {entries.map((e) => <div key={e.id} className="cmRow">
             <span>{manage ? <select value={e.member_email} onChange={(ev) => void patch(e.id, { memberEmail: ev.target.value })}>{people.map((p) => <option key={p.email} value={p.email}>{p.display_name}</option>)}</select> : <b>{name(e.member_email)}</b>}</span>
             <span><b>{e.label}</b>{e.notes && <small>{e.notes}</small>}{e.deal_id && <small>from a deal</small>}</span>
-            <span>{manage ? <input type="number" min="0" step="0.01" defaultValue={(e.revenue_cents / 100).toFixed(2)} onBlur={(ev) => Number(ev.target.value) * 100 !== e.revenue_cents && void patch(e.id, { revenue: ev.target.value })} /> : usd2(e.revenue_cents)}</span>
-            <span>{manage ? <input type="number" min="0" step="0.01" defaultValue={(e.cost_cents / 100).toFixed(2)} onBlur={(ev) => Number(ev.target.value) * 100 !== e.cost_cents && void patch(e.id, { cost: ev.target.value })} /> : usd2(e.cost_cents)}</span>
+            {seeProfit && <span>{manage ? <input type="number" min="0" step="0.01" defaultValue={(e.revenue_cents / 100).toFixed(2)} onBlur={(ev) => Number(ev.target.value) * 100 !== e.revenue_cents && void patch(e.id, { revenue: ev.target.value })} /> : usd2(e.revenue_cents)}</span>}
+            {seeProfit && <span>{manage ? <input type="number" min="0" step="0.01" defaultValue={(e.cost_cents / 100).toFixed(2)} onBlur={(ev) => Number(ev.target.value) * 100 !== e.cost_cents && void patch(e.id, { cost: ev.target.value })} /> : usd2(e.cost_cents)}</span>}
             <span>{manage ? <div className="cmPct"><input type="number" min="0" max="100" step="0.5" defaultValue={e.rate_bps / 100} onBlur={(ev) => Number(ev.target.value) * 100 !== e.rate_bps && void patch(e.id, { rate: ev.target.value })} /><b>%</b></div> : `${e.rate_bps / 100}%`}<small>of {e.basis.toLowerCase()}</small></span>
             <span><b className="cmPayout">{usd2(e.payout_cents)}</b></span>
             <span>{manage ? <select className={`cmStatus ${STATUS_TONE[e.status]}`} value={e.status} onChange={(ev) => void patch(e.id, { status: ev.target.value })}>{["PENDING", "APPROVED", "PAID", "HOLD", "CLAWBACK"].map((s) => <option key={s}>{s}</option>)}</select> : <em className={`fxPill ${STATUS_TONE[e.status]}`}>{e.status}</em>}{e.paid_at && <small>paid {new Date(e.paid_at).toLocaleDateString()}</small>}</span>
