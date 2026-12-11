@@ -66,6 +66,7 @@ check("14 recipes shown", await page.locator(".auRecipeGrid article").count()===
 await page.locator(".auRecipeGrid article",{hasText:"No-show recovery"}).locator("button").click(); await page.waitForTimeout(1200);
 check("recipe added from UI → 4 workflows", await page.locator(".auCards article").count()===4);
 await page.locator(".fxCCActions button",{hasText:"New workflow"}).click(); await page.waitForTimeout(300);
+await page.locator(".wcViewToggle button",{hasText:"List"}).click().catch(()=>{}); await page.waitForTimeout(300);
 check("builder opens with trigger + a step", await page.locator(".auBuilder").count()===1 && await page.locator(".auStep").count()>=2);
 await page.locator(".auPalette button").nth(3).click(); await page.locator(".auPalette button",{hasText:"Add tag"}).click(); await page.waitForTimeout(200);
 check("steps added from palette", await page.locator(".auSteps .auStep").count()===4);

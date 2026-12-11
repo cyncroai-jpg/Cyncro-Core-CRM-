@@ -25269,3 +25269,42 @@ button.crmUser i {
 
 .cmTable.noMoney header,.cmTable.noMoney .cmRow{grid-template-columns:1.2fr 1.6fr .8fr .9fr 1fr .4fr}
 .profitNote{margin:8px 0 0;font-size:12px;color:var(--muted,#9a8d90)}
+
+/* ── Workflow canvas ── */
+.auBuilderGrid.canvasMode{grid-template-columns:280px minmax(0,1fr)}
+.wcViewToggle{display:inline-flex;border:1px solid #3d353a;border-radius:8px;overflow:hidden;margin-right:8px}.wcViewToggle button{background:transparent;border:0;color:#cfc5c0;padding:5px 11px;font-size:11px;font-weight:700;cursor:pointer}.wcViewToggle button.on{background:#c1283e;color:#fff}
+.wcShell{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-height:420px}.wcShell.withDrawer{grid-template-columns:minmax(0,1fr) 360px}
+.wcCanvas{background:radial-gradient(#ffffff0d 1px,transparent 1px);background-size:18px 18px;border:1px solid #ffffff10;border-radius:14px;padding:22px 16px 28px;overflow:auto;display:flex;flex-direction:column;align-items:center}
+.wcTrigger{display:grid;grid-template-columns:34px 1fr;gap:10px;align-items:center;min-width:280px;max-width:360px;width:100%;padding:10px 14px;border-radius:12px;border:1px solid #ff6f86;background:linear-gradient(90deg,#a71f3566,#0d0b0d);box-shadow:0 8px 18px #0007}
+.wcTrigger i{width:34px;height:34px;border-radius:9px;border:1px solid #ff2f4f80;background:#0d0b0d;display:grid;place-items:center;font-style:normal;color:#ff8fa3}
+.wcTrigger small{display:block;font-size:8.5px;letter-spacing:.14em;color:#ffb3bf}.wcTrigger b{display:block;color:#fff;font-size:12.5px}.wcTrigger span{display:block;color:#b3a6a9;font-size:10px}
+.wcLane{display:flex;flex-direction:column;align-items:center;width:100%}
+.wcNodeWrap{display:flex;flex-direction:column;align-items:center;width:100%}
+.wcPlus{position:relative;height:34px;display:grid;place-items:center;width:100%}.wcPlus::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;background:#3d353a}
+.wcPlus button{position:relative;z-index:1;width:22px;height:22px;border-radius:50%;border:1px solid #ff2f4f80;background:#141114;color:#ff8fa3;font-size:14px;line-height:1;cursor:pointer;display:grid;place-items:center;transition:transform .12s}.wcPlus button:hover{transform:scale(1.2);background:#c1283e;color:#fff}
+.wcPlus.dropzone::before{background:#ff2f4f}.wcPlus.dropzone button{background:#c1283e;color:#fff}
+.wcNode{display:grid;grid-template-columns:32px 1fr auto;gap:10px;align-items:center;min-width:280px;max-width:360px;width:100%;padding:10px 12px;border-radius:12px;border:1px solid #ffffff14;background:linear-gradient(180deg,#141114,#0d0b0d);box-shadow:0 6px 14px #0006;cursor:pointer;text-align:left}
+.wcNode:hover{border-color:#ff2f4f80}.wcNode.sel{border-color:#ff2f4f;box-shadow:0 0 22px #ff2f4f40}.wcNode.wait{border-style:dashed}.wcNode.branch{border-color:#8ec5ff66}.wcNode.end{border-color:#6f6366;opacity:.85}
+.wcNode i{width:32px;height:32px;border-radius:9px;border:1px solid #ff2f4f80;background:#0d0b0d;display:grid;place-items:center;font-style:normal;color:#ff8fa3;font-size:13px}
+.wcNode b{display:block;color:#fff;font-size:12px}.wcNode small{display:block;color:#8f858b;font-size:10px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:230px}.wcNode em{font-style:normal;font-size:10px;color:#6f6366}
+.wcBranches{display:grid;grid-template-columns:1fr 1fr;gap:12px;width:100%;margin-top:4px;position:relative}
+.wcBranches::before{content:"";position:absolute;left:25%;right:25%;top:0;height:2px;background:#3d353a}
+.wcBranch{display:flex;flex-direction:column;align-items:center;border:1px dashed #ffffff14;border-radius:12px;padding:8px 6px 4px;min-width:0}
+.wcLaneTag{font-size:9px;letter-spacing:.12em;font-weight:800;padding:2px 8px;border-radius:999px;background:#1d1a1b;color:#cfc5c0}.wcLaneTag.yes{background:#1b2a1d;color:#8fe3a1}.wcLaneTag.no{background:#2a2325;color:#b3a6a9}
+.wcBranch .wcNode{min-width:0}
+.wcEndCap{margin-top:4px;font-size:10px;letter-spacing:.12em;color:#6f6366;border:1px solid #3d353a;border-radius:999px;padding:4px 12px}
+.wcDrawer{border:1px solid #ffffff14;border-radius:14px;background:#0d0b0d;display:flex;flex-direction:column;max-height:70vh;position:sticky;top:12px}
+.wcDrawer header{display:flex;align-items:center;gap:10px;padding:12px;border-bottom:1px solid #ffffff10;position:static;height:auto;min-height:0;background:none;box-shadow:none;width:auto}
+.wcDrawer header i{width:32px;height:32px;border-radius:9px;border:1px solid #ff2f4f80;background:#141114;display:grid;place-items:center;font-style:normal;color:#ff8fa3}.wcDrawer header div{flex:1}.wcDrawer header small{display:block;font-size:8.5px;letter-spacing:.14em;color:#8f858b}.wcDrawer header b{display:block;color:#fff;font-size:13px}
+.wcDrawer .wcFields{padding:12px;overflow:auto;flex:1}
+.wcDrawer footer{display:flex;gap:6px;padding:10px 12px;border-top:1px solid #ffffff10;flex-wrap:wrap}
+.wcPickerBack{position:fixed;inset:0;background:#000a;z-index:70;display:flex;align-items:flex-start;justify-content:center;padding:60px 16px 16px}
+.wcPicker{width:min(760px,100%);max-height:80vh;background:#0e0c0d;border:1px solid #2a2325;border-radius:16px;display:flex;flex-direction:column;overflow:hidden}
+.wcPicker header{display:flex;gap:10px;align-items:center;padding:12px 14px;border-bottom:1px solid #ffffff10;position:static;height:auto;min-height:0;background:none;box-shadow:none;width:auto}.wcPicker header b{color:#fff;font-size:14px}.wcPicker header input{flex:1;background:#141114;border:1px solid #3d353a;color:#fff;border-radius:9px;padding:8px 11px;font:inherit;font-size:13px}
+.wcGroups{overflow:auto;padding:12px 14px;display:grid;gap:14px}
+.wcGroups section small{display:block;font-size:8.5px;letter-spacing:.14em;color:#8f858b;font-weight:700;margin-bottom:6px}
+.wcGroups section div{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px}
+.wcGroups button{display:flex;align-items:center;gap:8px;border:1px solid #3d353a;background:#141114;color:#efe9ec;border-radius:9px;padding:8px 10px;font-size:12px;cursor:pointer;text-align:left}.wcGroups button:hover{border-color:#ff2f4f;background:#1c1113}
+.wcGroups button i{width:22px;height:22px;border-radius:6px;border:1px solid #3d353a;display:grid;place-items:center;font-style:normal;font-size:11px;color:#ff8fa3;flex:none}
+.wcNone{color:#8f858b;font-size:12px;margin:0}
+@media (max-width:1000px){.auBuilderGrid.canvasMode{grid-template-columns:1fr}.wcShell.withDrawer{grid-template-columns:1fr}.wcDrawer{position:static;max-height:none}.wcBranches{grid-template-columns:1fr}}

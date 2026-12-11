@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AutomationsDashboard } from "./AutomationsDashboard";
 import { StepList, defaultStep, stepIcon, summary, type Step as EditorStep } from "./AutomationSteps";
+import { WorkflowCanvas } from "./WorkflowCanvas";
 
 type Workflow = { id: string; name: string; description: string | null; trigger: string; trigger_filter: string; steps: string; active: number; exit_trigger?: string | null; settings_json?: string | null; enrolled_count: number; completed_count: number; last_run_at: string | null; active_enrollments: number; failed_enrollments: number; updated_at: string };
 type Recipe = { key: string; name: string; description: string; trigger: string; steps: number; exitTrigger?: string | null };
@@ -27,6 +28,8 @@ export function CRMAutomations({ onFlash }: { onFlash: (m: string) => void }) {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [testContact, setTestContact] = useState("");
   const [tab, setTab] = useState<"dashboard" | "workflows" | "recipes" | "log">("dashboard");
+  const [view, setView] = useState<"canvas" | "list">(() => { try { return (localStorage.getItem("cyncro.workflowView") as "canvas" | "list") || "canvas"; } catch { return "canvas"; } });
+  const switchView = (v: "canvas" | "list") => { setView(v); try { localStorage.setItem("cyncro.workflowView", v); } catch { /* ignore */ } };
 
   const load = () => fetch("/api/crm/automations").then((r) => r.json()).then((d: Payload) => setData(d));
   const loadDetail = (id: string) => fetch(`/api/crm/automations?id=${id}`).then((r) => (r.ok ? r.json() : null)).then((d: { enrollments: Enrollment[]; events: Ev[] } | null) => setDetail(d));
@@ -106,8 +109,8 @@ export function CRMAutomations({ onFlash }: { onFlash: (m: string) => void }) {
 
       {editing ? (
         <section className="fxCCPanel fxCCHero auBuilder">
-          <div className="fxCCHead"><div><b>{editing.id ? "Edit workflow" : "New workflow"}</b><small>Trigger → steps, top to bottom. Waits pause the person; the scheduler resumes them.</small></div><button className="fxCCMini" onClick={() => setEditing(null)}>Close</button></div>
-          <div className="auBuilderGrid">
+          <div className="fxCCHead"><div><b>{editing.id ? "Edit workflow" : "New workflow"}</b><small>{view === "canvas" ? "Click + between steps to add one. Click a step to set it up. Drag to reorder." : "Trigger → steps, top to bottom. Waits pause the person; the scheduler resumes them."}</small></div><div className="cvPaneActions"><div className="wcViewToggle"><button className={view === "canvas" ? "on" : ""} onClick={() => switchView("canvas")}>Canvas</button><button className={view === "list" ? "on" : ""} onClick={() => switchView("list")}>List</button></div><button className="fxCCMini" onClick={() => setEditing(null)}>Close</button></div></div>
+          <div className={`auBuilderGrid ${view === "canvas" ? "canvasMode" : ""}`}>
             <div className="auBuilderLeft">
               <label className="dxSchField">Name<input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} placeholder="New lead nurture" /></label>
               <label className="dxSchField">Description<input value={editing.description} onChange={(e) => setEditing({ ...editing, description: e.target.value })} placeholder="What this does, for your team" /></label>
@@ -126,15 +129,19 @@ export function CRMAutomations({ onFlash }: { onFlash: (m: string) => void }) {
                 <label className="auCheck"><input type="checkbox" checked={editing.settings.businessHoursOnly} onChange={(e) => setEditing({ ...editing, settings: { ...editing.settings, businessHoursOnly: e.target.checked } })} /> Only send emails and texts during business hours</label>
                 <label className="dxSchField">Re-enrollment<select value={editing.settings.reenroll} onChange={(e) => setEditing({ ...editing, settings: { ...editing.settings, reenroll: e.target.value as "active" | "once" | "always" } })}><option value="active">Not while they're already in it</option><option value="once">Only ever once per contact</option><option value="always">Every time the trigger fires</option></select></label>
               </div>
-              <div className="auPalette">
+              {view === "list" && <div className="auPalette">
                 <small>ADD A STEP</small>
                 <div>{(data?.stepTypes || []).map(([k, l]) => <button key={k} onClick={() => addStep(k)}><i>{stepIcon(k)}</i>{l}</button>)}</div>
-              </div>
+              </div>}
             </div>
+            {view === "canvas" ? (
+              <WorkflowCanvas steps={editing.steps as EditorStep[]} onChange={(steps) => setEditing((e) => (e ? { ...e, steps: steps as Step[] } : e))} ctx={{ stepTypes: data?.stepTypes || [], triggers: data?.triggers || [], channels: { email: Boolean(data?.channels.email), sms: Boolean(data?.channels.sms) }, workflows: (data?.workflows || []).filter((w) => w.id !== editing.id).map((w) => ({ id: w.id, name: w.name })), eventTypes, stages: STAGES }} triggerLabel={triggerLabel(editing.trigger)} triggerFilter={Object.entries(editing.filter).filter(([, v]) => v).map(([k, v]) => `${k} = ${v}`).join(" · ")} />
+            ) : (
             <div className="auSteps">
               <div className="auStep trigger"><i>⚡</i><div><b>{triggerLabel(editing.trigger)}</b><small>{Object.entries(editing.filter).filter(([, v]) => v).map(([k, v]) => `${k} = ${v}`).join(" · ") || "no filter"}</small></div></div>
               <StepList steps={editing.steps as EditorStep[]} onChange={(steps) => setEditing((e) => (e ? { ...e, steps: steps as Step[] } : e))} ctx={{ stepTypes: data?.stepTypes || [], triggers: data?.triggers || [], channels: { email: Boolean(data?.channels.email), sms: Boolean(data?.channels.sms) }, workflows: (data?.workflows || []).filter((w) => w.id !== editing.id).map((w) => ({ id: w.id, name: w.name })), eventTypes, stages: STAGES }} />
             </div>
+            )}
           </div>
           <div className="fxInvSave"><button onClick={() => setEditing(null)}>Cancel</button><button className="fxCCPrimary" disabled={busy === "save"} onClick={() => void save()}>{busy === "save" ? "Saving…" : editing.id ? "Save workflow" : "Create and switch on"}</button></div>
         </section>
