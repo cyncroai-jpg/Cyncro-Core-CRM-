@@ -30,6 +30,10 @@ export function CRMAutomations({ onFlash }: { onFlash: (m: string) => void }) {
   const [tab, setTab] = useState<"dashboard" | "workflows" | "recipes" | "log">("dashboard");
   const [view, setView] = useState<"canvas" | "list">(() => { try { return (localStorage.getItem("cyncro.workflowView") as "canvas" | "list") || "canvas"; } catch { return "canvas"; } });
   const switchView = (v: "canvas" | "list") => { setView(v); try { localStorage.setItem("cyncro.workflowView", v); } catch { /* ignore */ } };
+  const [full, setFull] = useState<boolean>(() => { try { return localStorage.getItem("cyncro.workflowFull") !== "0"; } catch { return true; } });
+  const toggleFull = () => { const n = !full; setFull(n); try { localStorage.setItem("cyncro.workflowFull", n ? "1" : "0"); } catch { /* ignore */ } };
+  const [setupOpen, setSetupOpen] = useState(true);
+  useEffect(() => { if (!editing || !full) return; const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setEditing(null); }; window.addEventListener("keydown", onKey); const prev = document.body.style.overflow; document.body.style.overflow = "hidden"; document.body.classList.add("wfFull"); return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev; document.body.classList.remove("wfFull"); }; }, [editing, full]);
 
   const load = () => fetch("/api/crm/automations").then((r) => r.json()).then((d: Payload) => setData(d));
   const loadDetail = (id: string) => fetch(`/api/crm/automations?id=${id}`).then((r) => (r.ok ? r.json() : null)).then((d: { enrollments: Enrollment[]; events: Ev[] } | null) => setDetail(d));
@@ -108,8 +112,11 @@ export function CRMAutomations({ onFlash }: { onFlash: (m: string) => void }) {
       </div>
 
       {editing ? (
-        <section className="fxCCPanel fxCCHero auBuilder">
-          <div className="fxCCHead"><div><b>{editing.id ? "Edit workflow" : "New workflow"}</b><small>{view === "canvas" ? "Click + between steps to add one. Click a step to set it up. Drag to reorder." : "Trigger → steps, top to bottom. Waits pause the person; the scheduler resumes them."}</small></div><div className="cvPaneActions"><div className="wcViewToggle"><button className={view === "canvas" ? "on" : ""} onClick={() => switchView("canvas")}>Canvas</button><button className={view === "list" ? "on" : ""} onClick={() => switchView("list")}>List</button></div><button className="fxCCMini" onClick={() => setEditing(null)}>Close</button></div></div>
+        <section className={`fxCCPanel fxCCHero auBuilder ${full ? "fullscreen" : ""} ${setupOpen ? "" : "setupClosed"}`}>
+          <div className="fxCCHead auBuilderBar">
+            <div className="auBuilderTitle"><button className="fxCCMini" onClick={() => setSetupOpen(!setupOpen)} title="Show or hide the setup panel">{setupOpen ? "◧ Hide setup" : "◨ Setup"}</button><div><b>{editing.name || (editing.id ? "Edit workflow" : "New workflow")}</b><small>{triggerLabel(editing.trigger)}{Object.entries(editing.filter).filter(([, v]) => v).length ? " · filtered" : ""}{editing.exitTrigger ? ` · exits on ${triggerLabel(editing.exitTrigger)}` : ""} · {editing.steps.length} step{editing.steps.length === 1 ? "" : "s"}</small></div></div>
+            <div className="cvPaneActions"><div className="wcViewToggle"><button className={view === "canvas" ? "on" : ""} onClick={() => switchView("canvas")}>Canvas</button><button className={view === "list" ? "on" : ""} onClick={() => switchView("list")}>List</button></div><button className="fxCCMini" onClick={toggleFull} title="Toggle full screen">{full ? "⤡ Exit full screen" : "⤢ Full screen"}</button><button className="fxCCMini" onClick={() => setEditing(null)}>Close</button><button className="fxCCPrimary" disabled={busy === "save"} onClick={() => void save()}>{busy === "save" ? "Saving…" : editing.id ? "Save" : "Create and switch on"}</button></div>
+          </div>
           <div className={`auBuilderGrid ${view === "canvas" ? "canvasMode" : ""}`}>
             <div className="auBuilderLeft">
               <label className="dxSchField">Name<input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} placeholder="New lead nurture" /></label>
@@ -143,7 +150,7 @@ export function CRMAutomations({ onFlash }: { onFlash: (m: string) => void }) {
             </div>
             )}
           </div>
-          <div className="fxInvSave"><button onClick={() => setEditing(null)}>Cancel</button><button className="fxCCPrimary" disabled={busy === "save"} onClick={() => void save()}>{busy === "save" ? "Saving…" : editing.id ? "Save workflow" : "Create and switch on"}</button></div>
+          {!full && <div className="fxInvSave"><button onClick={() => setEditing(null)}>Cancel</button><button className="fxCCPrimary" disabled={busy === "save"} onClick={() => void save()}>{busy === "save" ? "Saving…" : editing.id ? "Save workflow" : "Create and switch on"}</button></div>}
         </section>
       ) : tab === "dashboard" ? (
         <div className="auDashWrap"><AutomationsDashboard triggerLabel={triggerLabel} onOpen={(id) => { setSelectedId(id); setTab("workflows"); }} /></div>

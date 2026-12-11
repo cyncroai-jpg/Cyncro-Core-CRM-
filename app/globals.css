@@ -25308,3 +25308,21 @@ button.crmUser i {
 .wcGroups button i{width:22px;height:22px;border-radius:6px;border:1px solid #3d353a;display:grid;place-items:center;font-style:normal;font-size:11px;color:#ff8fa3;flex:none}
 .wcNone{color:#8f858b;font-size:12px;margin:0}
 @media (max-width:1000px){.auBuilderGrid.canvasMode{grid-template-columns:1fr}.wcShell.withDrawer{grid-template-columns:1fr}.wcDrawer{position:static;max-height:none}.wcBranches{grid-template-columns:1fr}}
+
+/* ── Full-screen workflow builder ── */
+.auBuilder.fullscreen{position:fixed;inset:0;z-index:80;margin:0;border-radius:0;border:0;background:#080808;display:flex;flex-direction:column;overflow:hidden;padding:0}
+.auBuilder.fullscreen .auBuilderBar{position:sticky;top:0;z-index:2;background:#0c0a0b;border-bottom:1px solid #201a1c;padding:12px 18px;margin:0}
+.auBuilderBar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.auBuilderTitle{display:flex;align-items:center;gap:10px;min-width:0}.auBuilderTitle b{display:block;color:#fff;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40vw}.auBuilderTitle small{display:block;color:#8f858b;font-size:11px}
+.auBuilder.fullscreen .auBuilderGrid{flex:1;min-height:0;padding:14px 18px 18px;overflow:hidden;grid-template-columns:300px minmax(0,1fr)}
+.auBuilder.fullscreen.setupClosed .auBuilderGrid{grid-template-columns:minmax(0,1fr)}.auBuilder.setupClosed .auBuilderLeft{display:none}
+.auBuilder.fullscreen .auBuilderLeft{overflow:auto;padding-right:4px}
+.auBuilder.fullscreen .wcShell{height:100%;min-height:0}.auBuilder.fullscreen .wcCanvas{height:100%;min-height:0;padding-top:40px}
+.auBuilder.fullscreen .wcDrawer{max-height:100%;position:static}
+.auBuilder.fullscreen .auSteps{overflow:auto;max-height:100%}
+.auBuilder.fullscreen .fxInvSave{display:none}
+@media (max-width:900px){.auBuilder.fullscreen .auBuilderGrid{grid-template-columns:1fr;overflow:auto}.auBuilderTitle b{max-width:60vw}}
+
+body.wfFull .cyAiFab{display:none}
+.wcDrawer .wcFields{align-content:start}.wcDrawer .wcFields .auRow{align-items:start}.wcDrawer .wcFields input,.wcDrawer .wcFields select,.wcDrawer .wcFields textarea{height:auto;align-self:start}
+.wcDrawer footer button{flex:1 1 auto;white-space:nowrap}

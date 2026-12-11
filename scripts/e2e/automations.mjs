@@ -72,7 +72,7 @@ await page.locator(".auPalette button").nth(3).click(); await page.locator(".auP
 check("steps added from palette", await page.locator(".auSteps .auStep").count()===4);
 await page.locator(".auStepBody input").first().fill("nurture");
 await page.locator(".auBuilderLeft input").first().fill(`Built in UI ${stamp}`);
-await page.locator(".auBuilder .fxInvSave .fxCCPrimary").click(); await page.waitForTimeout(1200);
+await page.locator(".auBuilder .fxCCPrimary",{hasText:/Create and switch on|Save/}).first().click(); await page.waitForTimeout(1200);
 check("saved from builder → 5 workflows", await page.locator(".auCards article").count()===5);
 await page.screenshot({path:`${OUT}/automations-builder.png`,fullPage:true});
 await page.locator(".fxLendChips button",{hasText:"Activity log"}).click(); await page.waitForTimeout(300);
