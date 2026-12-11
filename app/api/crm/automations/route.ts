@@ -12,7 +12,7 @@ import { cleanText, coreDb, ensureCoreSchema } from "@/lib/core/db";
 import { requireTenant, requireTenantAction } from "@/lib/core/tenantAuth";
 import { emailTransportStatus } from "@/lib/core/email";
 import { automationStats } from "@/lib/insights/stats";
-import { BRANCHING, RECIPES, STEP_TYPES, TRIGGERS, enroll, enrollMany, parseWorkflowSettings, processDueEnrollments, runAutomationScans, runEnrollment, simulateWorkflow, stepStats, render, varsFor, type Step, type Trigger } from "@/lib/automations/engine";
+import { BRANCHING, RECIPES, STEP_TYPES, TRIGGERS, enroll, enrollMany, parseWorkflowSettings, processDueEnrollments, runAutomationScans, runEnrollment, simulateWorkflow, stepStats, render, varsFor, fireWebhook, type Step, type Trigger } from "@/lib/automations/engine";
 import { composeMessage } from "@/lib/ai/compose";
 import { smsConfigured } from "@/lib/automations/sms";
 
@@ -58,7 +58,7 @@ export async function GET(request: Request) {
       if (!workflow) return Response.json({ error: "Workflow not found." }, { status: 404 });
       const enrollments = await db.prepare("SELECT e.*, c.full_name AS contact_name FROM automation_enrollments e LEFT JOIN crm_contacts c ON c.id=e.contact_id WHERE e.workflow_id=? ORDER BY e.started_at DESC LIMIT 100").bind(id).all();
       const events = await db.prepare("SELECT ev.*, c.full_name AS contact_name FROM automation_events ev LEFT JOIN crm_contacts c ON c.id=ev.contact_id WHERE ev.workflow_id=? ORDER BY ev.created_at DESC LIMIT 200").bind(id).all();
-      return Response.json({ workflow, enrollments: enrollments.results, events: events.results, stepStats: await stepStats(id) });
+      return Response.json({ workflow, enrollments: enrollments.results, events: events.results, stepStats: await stepStats(id), hook: hookInfo(request, workflow as Record<string, unknown>) });
     }
     const { results } = await db.prepare(`SELECT w.*,
         (SELECT COUNT(*) FROM automation_enrollments e WHERE e.workflow_id=w.id AND e.status='ACTIVE') AS active_enrollments,
@@ -90,6 +90,20 @@ export async function POST(request: Request) {
     const now = new Date().toISOString();
 
     if (action === "run") { const r = await processDueEnrollments(); const scans = await runAutomationScans(); return Response.json({ ...r, scans }); }
+    if (action === "test_webhook") {
+      const step = (body.step && typeof body.step === "object" ? body.step : {}) as Step;
+      const contactId = cleanText(body.contactId, 80);
+      const vars = await varsFor(tenant.tenantId, { contactId, trigger: "TEST", "hook.example": "value" });
+      const contact = contactId ? await db.prepare("SELECT * FROM crm_contacts WHERE id=? AND tenant_id=?").bind(contactId, tenant.tenantId).first<Record<string, unknown>>() : null;
+      try { const r = await fireWebhook(step, vars, { contact, ctx: { trigger: "TEST" } }); return Response.json(r, { status: 200 }); }
+      catch (e) { return Response.json({ ok: false, status: 0, body: e instanceof Error ? e.message : "failed", url: String(step.url || "") }, { status: 200 }); }
+    }
+    if (action === "regenerate_hook") {
+      const workflowId = cleanText(body.workflowId, 80);
+      const wf = await db.prepare("SELECT id FROM automation_workflows WHERE id=? AND tenant_id=?").bind(workflowId, tenant.tenantId).first(); if (!wf) return Response.json({ error: "Workflow not found." }, { status: 404 });
+      const token = newHookToken(); await db.prepare("UPDATE automation_workflows SET hook_token=?, updated_at=? WHERE id=?").bind(token, now, workflowId).run();
+      return Response.json({ url: hookUrl(request, token) });
+    }
     if (action === "simulate") {
       const contactId = cleanText(body.contactId, 80);
       const contact = await db.prepare("SELECT id FROM crm_contacts WHERE id=? AND tenant_id=?").bind(contactId, tenant.tenantId).first();
@@ -148,7 +162,9 @@ export async function POST(request: Request) {
     const id = crypto.randomUUID();
     await db.prepare("INSERT INTO automation_workflows (id,tenant_id,name,description,trigger,trigger_filter,steps,active,exit_trigger,settings_json,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,1,?,?,?,?,?)")
       .bind(id, tenant.tenantId, name, description, trigger as Trigger, JSON.stringify(filter), JSON.stringify(steps), exitTrigger, JSON.stringify(settings), tenant.email, now, now).run();
-    return Response.json({ id, name, trigger, steps }, { status: 201 });
+    let hook: ReturnType<typeof hookInfo> = null;
+    if (trigger === "WEBHOOK_RECEIVED") { const token = newHookToken(); await db.prepare("UPDATE automation_workflows SET hook_token=? WHERE id=?").bind(token, id).run(); hook = hookInfo(request, { trigger, hook_token: token, hook_hits: 0 }); }
+    return Response.json({ id, name, trigger, steps, hook }, { status: 201 });
   } catch (error) {
     console.error("automations.create_failed", error);
     return Response.json({ error: "Unable to save the workflow." }, { status: 500 });
@@ -175,7 +191,10 @@ export async function PATCH(request: Request) {
     if (!fields.length) return Response.json({ updated: false });
     fields.push("updated_at=?"); values.push(new Date().toISOString(), id, tenant.tenantId);
     await coreDb().prepare(`UPDATE automation_workflows SET ${fields.join(",")} WHERE id=? AND tenant_id=?`).bind(...values).run();
-    return Response.json({ updated: true });
+    // A workflow that now listens for webhooks gets its URL the moment it's saved.
+    const row = await coreDb().prepare("SELECT * FROM automation_workflows WHERE id=? AND tenant_id=?").bind(id, tenant.tenantId).first<Record<string, unknown>>();
+    if (row && row.trigger === "WEBHOOK_RECEIVED" && !row.hook_token) { const token = newHookToken(); await coreDb().prepare("UPDATE automation_workflows SET hook_token=? WHERE id=?").bind(token, id).run(); row.hook_token = token; }
+    return Response.json({ updated: true, hook: row ? hookInfo(request, row) : null });
   } catch (error) {
     console.error("automations.update_failed", error);
     return Response.json({ error: "Unable to update the workflow." }, { status: 500 });
@@ -199,4 +218,13 @@ export async function DELETE(request: Request) {
     console.error("automations.delete_failed", error);
     return Response.json({ error: "Unable to delete the workflow." }, { status: 500 });
   }
+}
+
+/** Inbound webhook helpers. The token is the secret; the URL is what the user pastes into Zapier, Make or their site. */
+export function newHookToken() { return crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "").slice(0, 8); }
+export function hookUrl(request: Request, token: string) { return `${new URL(request.url).origin}/api/hooks/in?k=${token}`; }
+export function hookInfo(request: Request, wf: Record<string, unknown>) {
+  if (wf.trigger !== "WEBHOOK_RECEIVED" || !wf.hook_token) return null;
+  let last: Record<string, unknown> | null = null; try { last = wf.hook_last_payload ? (JSON.parse(String(wf.hook_last_payload)) as Record<string, unknown>) : null; } catch { last = null; }
+  return { url: hookUrl(request, String(wf.hook_token)), hits: Number(wf.hook_hits || 0), lastAt: (wf.hook_last_at as string) || null, lastPayload: last };
 }

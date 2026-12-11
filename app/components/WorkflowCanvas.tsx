@@ -74,6 +74,15 @@ export function WorkflowCanvas({ steps, onChange, ctx, triggerLabel, triggerFilt
   const [previewContact, setPreviewContact] = useState("");
   const [preview, setPreview] = useState<{ subject: string; text: string } | null>(null);
   const [goal, setGoal] = useState("");
+  const [hookResult, setHookResult] = useState<{ ok: boolean; status: number; body: string; url: string } | null>(null);
+  const testHook = async () => {
+    if (!selectedStep) return; setBusy("hook"); setHookResult(null);
+    const r = await fetch("/api/crm/automations?action=test_webhook", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ step: selectedStep, contactId: previewContact }) });
+    const d = (await r.json().catch(() => ({}))) as { ok?: boolean; status?: number; body?: string; url?: string; error?: string };
+    setBusy("");
+    if (!r.ok) return onFlash?.(d.error || "Test failed");
+    setHookResult({ ok: Boolean(d.ok), status: Number(d.status || 0), body: String(d.body || ""), url: String(d.url || "") });
+  };
   const [busy, setBusy] = useState("");
   const label = (t: string) => ctx.stepTypes.find((x) => x[0] === t)?.[1] || t;
   const laneOf = (path: Path): Path => path.slice(0, -1);
@@ -86,7 +95,7 @@ export function WorkflowCanvas({ steps, onChange, ctx, triggerLabel, triggerFilt
   const selectedStep = selected ? getAt(steps, selected) : null;
   const problems = allProblems(steps, ctx);
   const onPath = new Set((dry?.lines || []).map((l) => l.path));
-  useEffect(() => { setPreview(null); }, [selected]);
+  useEffect(() => { setPreview(null); setHookResult(null); }, [selected]);
   useEffect(() => { if (picker) { const k = (e: KeyboardEvent) => { if (e.key === "Escape") setPicker(null); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); } }, [picker]);
 
   const runDry = async () => {
@@ -179,6 +188,12 @@ export function WorkflowCanvas({ steps, onChange, ctx, triggerLabel, triggerFilt
             {problemFor(selectedStep, ctx) && <div className="wcDrawerWarn">⚠ {problemFor(selectedStep, ctx)}</div>}
             {dryLine && <div className={`wcDrawerDry ${dryLine.outcome || "ok"}`}><small>DRY RUN · {dry?.contact}</small><b>{dryLine.detail}</b>{dryLine.warn && <span>{dryLine.warn}</span>}</div>}
             <StepFields step={selectedStep} ctx={ctx} onChange={(p) => patch(selected, p)} />
+            {selectedStep.type === "WEBHOOK" && (
+              <div className="wcTools">
+                <div className="wcPreviewRow"><select value={previewContact} onChange={(e) => setPreviewContact(e.target.value)}><option value="">Send test with… (optional contact)</option>{(contacts || []).slice(0, 300).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select><button type="button" className="fxCCMini" disabled={busy === "hook"} onClick={() => void testHook()}>{busy === "hook" ? "Sending…" : "Send test"}</button></div>
+                {hookResult && <div className={`wcHookResult ${hookResult.ok ? "ok" : "bad"}`}><b>{hookResult.ok ? "✓" : "✕"} {hookResult.status || "no response"} · {hookResult.url}</b>{hookResult.body && <pre>{hookResult.body}</pre>}</div>}
+              </div>
+            )}
             {MESSAGE_STEPS.has(selectedStep.type) && (
               <div className="wcTools">
                 {(selectedStep.type === "SEND_EMAIL" || selectedStep.type === "SEND_SMS" || selectedStep.type === "REPLY_IN_THREAD") && <div className="wcCompose"><input value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="What should this say? e.g. remind them to book, friendly" /><button type="button" className="fxCCMini" disabled={busy === "compose"} onClick={() => void compose()}>{busy === "compose" ? "Writing…" : "✦ Write it for me"}</button></div>}

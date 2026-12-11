@@ -24,6 +24,7 @@ export const TRIGGERS = [
   ["INBOUND_MESSAGE", "Customer messaged in (Instagram, Facebook, WhatsApp, text or email)"],
   ["SOCIAL_COMMENT", "Someone commented on your post"],
   ["MISSED_CALL", "Missed a phone call"],
+  ["WEBHOOK_RECEIVED", "Webhook received (Zapier, Make, your website, anything that can POST)"],
   ["BOOKING_CREATED", "Appointment booked"],
   ["BOOKING_UPCOMING", "Appointment coming up (reminder)"],
   ["BOOKING_CANCELLED", "Appointment cancelled"],
@@ -139,6 +140,8 @@ async function buildVars(tenantId: string, ctx: Ctx) {
   vars["call.from"] = str(ctx.from || "");
   try { const custom = parseJson<Record<string, unknown>>(contact?.custom_json, {}); for (const [k, v] of Object.entries(custom)) vars[`custom.${k}`] = str(v); } catch { /* ignore */ }
   vars["message.channel"] = str(ctx.channel || "");
+  for (const [k, v] of Object.entries(ctx)) if (k.startsWith("hook.")) vars[k] = str(v);
+  if (ctx.payload && typeof ctx.payload === "object") for (const [k, v] of Object.entries(flattenPayload(ctx.payload as Record<string, unknown>))) vars[`hook.${k}`] = v;
   vars["tag"] = str(ctx.tag || "");
   return { vars, contact, settings };
 }
@@ -349,6 +352,35 @@ export async function runEnrollment(enrollmentId: string): Promise<void> {
   await finish("FAILED", "Step limit reached");
 }
 
+/** Nested JSON → dotted keys, one level of arrays by index, capped so a huge payload can't blow up the vars. */
+export function flattenPayload(o: Record<string, unknown>, prefix = "", out: Record<string, string> = {}, depth = 0): Record<string, string> {
+  for (const [k, v] of Object.entries(o)) {
+    if (Object.keys(out).length >= 80) break;
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === "object" && !Array.isArray(v) && depth < 3) flattenPayload(v as Record<string, unknown>, key, out, depth + 1);
+    else if (Array.isArray(v)) { out[key] = v.map((x) => (typeof x === "object" ? JSON.stringify(x) : String(x))).join(", "); }
+    else out[key] = v === null || v === undefined ? "" : String(v);
+  }
+  return out;
+}
+
+/** Sends one outbound webhook step with the given vars. Shared by the real run and the "Send test" button. */
+export async function fireWebhook(step: Step, vars: Record<string, string>, extra: { contact?: Record<string, unknown> | null; ctx?: Ctx }): Promise<{ status: number; ok: boolean; body: string; url: string }> {
+  const url = render(str(step.url), vars); if (!/^https?:\/\//.test(url)) throw new Error("invalid webhook url");
+  const method = ["GET", "POST", "PUT", "PATCH"].includes(str(step.method).toUpperCase()) ? str(step.method).toUpperCase() : "POST";
+  const headers: Record<string, string> = { "Content-Type": "application/json", "User-Agent": "Cyncro-Workflows/1.0" };
+  for (const line of str(step.headers).split("\n")) { const m = line.match(/^\s*([\w-]+)\s*:\s*(.+?)\s*$/); if (m) headers[m[1]] = render(m[2], vars); }
+  let body: string | undefined;
+  if (method !== "GET") {
+    const tpl = str(step.body).trim();
+    body = tpl ? render(tpl, vars) : JSON.stringify({ event: str(extra.ctx?.trigger || "MANUAL"), contact: extra.contact, fields: vars, at: now() });
+    if (!/json/i.test(headers["Content-Type"])) { /* keep as-is for form/text */ } else { try { JSON.parse(body); } catch { body = JSON.stringify({ text: body }); } }
+  }
+  const r = await fetch(url, { method, headers, body });
+  const text = (await r.text().catch(() => "")).slice(0, 300);
+  return { status: r.status, ok: r.ok, body: text, url };
+}
+
 /** One line of a dry run: where the step sits, what it is, what it would do for this contact, and anything that would stop it. */
 export type TraceLine = { path: string; type: string; label: string; detail: string; preview?: { subject?: string; body: string }; warn?: string; lane?: string; outcome?: "ok" | "stop" | "fail" | "skip" };
 
@@ -382,7 +414,7 @@ export async function simulateWorkflow(tenantId: string, steps: Step[], contactI
         case "IF_ELSE": { const ok = evaluate(step, s); line.detail = `${str(step.field)} ${str(step.op)} ${str(step.value)} → ${ok ? "Yes lane" : "No lane"}`; lines.push(line); walk(ok ? (step.then as Step[]) || [] : (step.else as Step[]) || [], path, ok ? "Yes" : "No"); return; }
         case "SPLIT_TEST": { line.detail = `${str(step.percentA || 50)}% A / rest B, random per person; showing both`; lines.push(line); walk((step.then as Step[]) || [], path, "Variant A"); walk((step.else as Step[]) || [], path, "Variant B"); return; }
         case "WAIT_FOR": { line.detail = `waits up to ${str(step.amount)} ${str(step.unit)} for ${str(step.event)}; showing both lanes`; lines.push(line); walk((step.then as Step[]) || [], path, "Happened"); walk((step.else as Step[]) || [], path, "Timed out"); return; }
-        case "ADD_TAG": case "REMOVE_TAG": line.detail = `tag "${str(step.tag)}"`; if (!str(step.tag)) { line.warn = "No tag set."; line.outcome = "fail"; } break;
+        case "ADD_TAG": case "REMOVE_TAG": line.detail = `tag "${r(step.tag)}"`; if (!str(step.tag)) { line.warn = "No tag set."; line.outcome = "fail"; } break;
         case "UPDATE_FIELD": line.detail = `${str(step.field)} = ${r(step.value)}`; break;
         case "LEAD_SCORE": line.detail = `score ${Number(step.delta) >= 0 ? "+" : ""}${str(step.delta)} (now ${str(c.lead_score ?? 0)})`; break;
         case "SET_LIFECYCLE": line.detail = `lifecycle → ${str(step.lifecycle)}`; break;
@@ -396,7 +428,7 @@ export async function simulateWorkflow(tenantId: string, steps: Step[], contactI
         case "POST_TO_CHAT": line.preview = { body: r(step.message) }; line.detail = `#${str(step.channel) || "automations"}`; break;
         case "ENROLL_WORKFLOW": line.detail = step.workflowId ? "start the other workflow" : "no workflow picked"; break;
         case "REMOVE_FROM_WORKFLOW": line.detail = "stop other workflows for this contact"; break;
-        case "WEBHOOK": line.detail = `POST ${str(step.url) || "(no URL)"}`; if (!str(step.url)) { line.warn = "No URL."; line.outcome = "fail"; } break;
+        case "WEBHOOK": line.detail = `${str(step.method || "POST").toUpperCase()} ${r(step.url) || "(no URL)"}`; line.preview = str(step.body).trim() ? { body: r(step.body) } : undefined; if (!str(step.url)) { line.warn = "No URL."; line.outcome = "fail"; } break;
         case "CREATE_INVOICE": line.detail = `draft invoice "${r(step.description)}"`; if (!str(c.email)) { line.warn = "Invoices need the contact's email."; line.outcome = "fail"; } break;
         case "CREATE_JOB": line.detail = `dispatch job "${r(step.serviceType)}" in ${str(step.inDays ?? 1)} day(s)`; break;
         case "RUN_AGENT": line.detail = `run agent "${str(step.agent)}"`; break;
@@ -519,7 +551,7 @@ async function execute(step: Step, s: State): Promise<string> {
     }
     case "IF": return evaluate(step, s) ? `Condition met: ${str(step.field)} ${str(step.op || "equals")} ${str(step.value)}` : "__STOP__";
     case "ADD_TAG": case "REMOVE_TAG": {
-      const c = needContact(); const tag = str(step.tag).trim().toLowerCase(); if (!tag) throw new Error("no tag");
+      const c = needContact(); const tag = render(str(step.tag), s.vars).trim().toLowerCase(); if (!tag) throw new Error("no tag");
       const tags = new Set(parseJson<string[]>(c.tags, []));
       if (step.type === "ADD_TAG") tags.add(tag); else tags.delete(tag);
       await db.prepare("UPDATE crm_contacts SET tags=?, updated_at=? WHERE id=?").bind(JSON.stringify([...tags]), t, s.contactId).run();
@@ -681,9 +713,9 @@ async function execute(step: Step, s: State): Promise<string> {
       return `Stopped ${r.meta?.changes ?? 0} other workflow run(s)`;
     }
     case "WEBHOOK": {
-      const url = str(step.url); if (!/^https?:\/\//.test(url)) throw new Error("invalid webhook url");
-      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: s.ctx.trigger, contact: s.contact, context: s.ctx, at: t }) });
-      return `Webhook ${url} → ${r.status}`;
+      const r = await fireWebhook(step, s.vars, { contact: s.contact, ctx: s.ctx });
+      if (!r.ok) throw new Error(`webhook ${r.url} answered ${r.status}${r.body ? `: ${r.body.slice(0, 120)}` : ""}`);
+      return `Webhook ${r.url} → ${r.status}`;
     }
     default:
       throw new Error(`unknown step ${String(step.type)}`);

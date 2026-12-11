@@ -37,7 +37,7 @@ export function defaultStep(type: string): Step {
     CREATE_TASK: { type, title: "Follow up with {{contact.name}}", dueInDays: 1, priority: "MEDIUM" }, ADD_NOTE: { type, text: "" }, CREATE_DEAL: { type, name: "{{contact.name}} — new deal", valueDollars: 0, stage: "" },
     MOVE_STAGE: { type, stage: "QUALIFIED" }, SET_LIFECYCLE: { type, lifecycle: "CUSTOMER" }, ASSIGN_REP: { type, rep: "" }, ROUND_ROBIN: { type, reps: "" },
     NOTIFY_TEAM: { type, to: "", message: "{{contact.name}} needs attention" }, POST_TO_CHAT: { type, channel: "leads", message: "{{contact.name}} · {{contact.phone}}" },
-    ENROLL_WORKFLOW: { type, workflowId: "" }, REMOVE_FROM_WORKFLOW: { type, workflowId: "all" }, WEBHOOK: { type, url: "" }, END: { type },
+    ENROLL_WORKFLOW: { type, workflowId: "" }, REMOVE_FROM_WORKFLOW: { type, workflowId: "all" }, WEBHOOK: { type, preset: "custom", method: "POST", url: "", headers: "", body: "" }, END: { type },
     SEND_REVIEW_REQUEST: { type, via: "both", subject: "", body: "" }, REPLY_IN_THREAD: { type, body: "", publicReply: false },
     RUN_AGENT: { type, agent: "", message: "" }, CREATE_INVOICE: { type, description: "{{deal.name}}", amountDollars: "", dueInDays: 7 }, CREATE_JOB: { type, serviceType: "{{job.service}}", address: "", inDays: 1, revenueDollars: 0, description: "" },
   };
@@ -69,7 +69,7 @@ export function summary(step: Step) {
     case "POST_TO_CHAT": return `#${s("channel") || "automations"}: ${s("message").slice(0, 50)}`;
     case "ENROLL_WORKFLOW": return s("workflowId") ? "start workflow" : "(pick workflow)";
     case "REMOVE_FROM_WORKFLOW": return s("workflowId") === "all" || !s("workflowId") ? "stop every other workflow" : "stop one workflow";
-    case "WEBHOOK": return s("url");
+    case "WEBHOOK": return `${s("method") || "POST"} ${s("url") || "(no URL)"}${s("preset") && s("preset") !== "custom" ? ` · ${s("preset")}` : ""}`;
     case "CREATE_INVOICE": return `${s("description") || "invoice"}${s("amountDollars") ? ` · $${Number(step.amountDollars).toLocaleString()}` : " · amount from the deal"} · due in ${s("dueInDays") || 7} days`;
     case "CREATE_JOB": return `${s("serviceType") || "job"} · in ${s("inDays") || 1} day(s)`;
     case "RUN_AGENT": return s("agent") ? `agent: ${s("agent")}` : "(name the agent)";
@@ -113,7 +113,24 @@ export function StepFields({ step, ctx, onChange }: { step: Step; ctx: StepCtx; 
       {st.type === "POST_TO_CHAT" && <><div className="auRow"><input value={String(st.channel || "")} onChange={(e) => set(i, { channel: e.target.value })} placeholder="channel, e.g. leads" /><input value={String(st.message || "")} onChange={(e) => set(i, { message: e.target.value })} placeholder="Message" /></div><div className="auVars">{VARS.slice(0, 8).map((v) => <button key={v} onClick={() => ins(i, "message", v)}>{v}</button>)}</div></>}
       {st.type === "ENROLL_WORKFLOW" && <select value={String(st.workflowId || "")} onChange={(e) => set(i, { workflowId: e.target.value })}><option value="">Pick a workflow…</option>{ctx.workflows.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select>}
       {st.type === "REMOVE_FROM_WORKFLOW" && <select value={String(st.workflowId || "all")} onChange={(e) => set(i, { workflowId: e.target.value })}><option value="all">Every other workflow this contact is in</option>{ctx.workflows.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select>}
-      {st.type === "WEBHOOK" && <input value={String(st.url || "")} onChange={(e) => set(i, { url: e.target.value })} placeholder="https://…" />}
+      {st.type === "WEBHOOK" && <>
+        <div className="auRow"><select value={String(st.preset || "custom")} onChange={(e) => { const p = e.target.value; const presets: Record<string, Partial<Step>> = {
+            custom: { preset: "custom" },
+            zapier: { preset: "zapier", method: "POST", headers: "", body: "" },
+            make: { preset: "make", method: "POST", headers: "", body: "" },
+            slack: { preset: "slack", method: "POST", headers: "", body: '{"text": "New in Cyncro: {{contact.name}} ({{contact.email}}) · {{company.name}}"}' },
+            discord: { preset: "discord", method: "POST", headers: "", body: '{"content": "New in Cyncro: {{contact.name}} ({{contact.email}})"}' },
+            sheets: { preset: "sheets", method: "POST", headers: "", body: '{"name": "{{contact.name}}", "email": "{{contact.email}}", "phone": "{{contact.phone}}", "source": "Cyncro"}' },
+            api: { preset: "api", method: "POST", headers: "Authorization: Bearer YOUR_TOKEN", body: '{"name": "{{contact.name}}", "email": "{{contact.email}}"}' },
+          }; set(i, presets[p] || { preset: p }); }}>
+            <option value="custom">Custom endpoint</option><option value="zapier">Zapier (Catch Hook)</option><option value="make">Make (Custom webhook)</option><option value="slack">Slack (Incoming webhook)</option><option value="discord">Discord (webhook)</option><option value="sheets">Google Sheets via Zapier / Make</option><option value="api">Your own API with a token</option>
+          </select><select value={String(st.method || "POST")} onChange={(e) => set(i, { method: e.target.value })}>{["POST", "PUT", "PATCH", "GET"].map((m) => <option key={m}>{m}</option>)}</select></div>
+        <input value={String(st.url || "")} onChange={(e) => set(i, { url: e.target.value })} placeholder={st.preset === "zapier" ? "https://hooks.zapier.com/hooks/catch/…" : st.preset === "make" ? "https://hook.us1.make.com/…" : st.preset === "slack" ? "https://hooks.slack.com/services/…" : st.preset === "discord" ? "https://discord.com/api/webhooks/…" : "https://…"} />
+        <textarea rows={2} value={String(st.headers || "")} onChange={(e) => set(i, { headers: e.target.value })} placeholder={"Headers, one per line, e.g.\nAuthorization: Bearer abc123\nX-Source: cyncro"} />
+        <textarea rows={4} value={String(st.body || "")} onChange={(e) => set(i, { body: e.target.value })} placeholder={'Body (JSON with merge fields). Leave blank to send the whole contact: {"event": "...", "contact": {...}, "fields": {...}}'} />
+        <div className="auVars">{[...VARS.slice(0, 8), "{{hook.example}}"].map((v) => <button key={v} onClick={() => ins(i, "body", v)}>{v}</button>)}</div>
+        <small className="auHint">Any merge field works in the URL, headers and body. On a "Webhook received" workflow, the incoming payload is available as {"{{hook.<key>}}"}.</small>
+      </>}
       {st.type === "END" && <small>Stops the workflow here.</small>}
       {st.type === "SEND_REVIEW_REQUEST" && <><div className="auRow"><select value={String(st.via || "both")} onChange={(e) => set(i, { via: e.target.value })}><option value="both">email + text</option><option value="email">email only</option><option value="sms">text only</option></select><input value={String(st.subject || "")} onChange={(e) => set(i, { subject: e.target.value })} placeholder="Email subject (optional)" /></div><textarea rows={3} value={String(st.body || "")} onChange={(e) => set(i, { body: e.target.value })} placeholder="Message · leave blank for the default. {{review.link}} inserts your review link." /><div className="auVars">{["{{contact.first_name}}", "{{company.name}}", "{{review.link}}"].map((v) => <button key={v} onClick={() => ins(i, "body", v)}>{v}</button>)}</div><small className="auHint">Uses the review link from Company settings. Logged as a review request on the contact.</small></>}
       {st.type === "REPLY_IN_THREAD" && <><textarea rows={3} value={String(st.body || "")} onChange={(e) => set(i, { body: e.target.value })} placeholder="Reply text (goes back on the same channel: Instagram, Facebook, WhatsApp, text or email)" /><div className="auVars">{["{{contact.first_name}}", "{{company.name}}", "{{message.body}}", "{{booking.link}}"].map((v) => <button key={v} onClick={() => ins(i, "body", v)}>{v}</button>)}</div><label className="auCheck"><input type="checkbox" checked={Boolean(st.publicReply)} onChange={(e) => set(i, { publicReply: e.target.checked })} /> If it was a public comment, reply publicly under it</label><small className="auHint">Only works on the "Customer messaged in" and "Someone commented" triggers.</small></>}
