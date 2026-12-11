@@ -12,7 +12,8 @@ import { cleanText, coreDb, ensureCoreSchema } from "@/lib/core/db";
 import { requireTenant, requireTenantAction } from "@/lib/core/tenantAuth";
 import { emailTransportStatus } from "@/lib/core/email";
 import { automationStats } from "@/lib/insights/stats";
-import { BRANCHING, RECIPES, STEP_TYPES, TRIGGERS, enroll, enrollMany, parseWorkflowSettings, processDueEnrollments, runAutomationScans, runEnrollment, type Step, type Trigger } from "@/lib/automations/engine";
+import { BRANCHING, RECIPES, STEP_TYPES, TRIGGERS, enroll, enrollMany, parseWorkflowSettings, processDueEnrollments, runAutomationScans, runEnrollment, simulateWorkflow, stepStats, render, varsFor, type Step, type Trigger } from "@/lib/automations/engine";
+import { composeMessage } from "@/lib/ai/compose";
 import { smsConfigured } from "@/lib/automations/sms";
 
 const TRIGGER_SET = new Set<string>(TRIGGERS.map((t) => t[0]));
@@ -57,7 +58,7 @@ export async function GET(request: Request) {
       if (!workflow) return Response.json({ error: "Workflow not found." }, { status: 404 });
       const enrollments = await db.prepare("SELECT e.*, c.full_name AS contact_name FROM automation_enrollments e LEFT JOIN crm_contacts c ON c.id=e.contact_id WHERE e.workflow_id=? ORDER BY e.started_at DESC LIMIT 100").bind(id).all();
       const events = await db.prepare("SELECT ev.*, c.full_name AS contact_name FROM automation_events ev LEFT JOIN crm_contacts c ON c.id=ev.contact_id WHERE ev.workflow_id=? ORDER BY ev.created_at DESC LIMIT 200").bind(id).all();
-      return Response.json({ workflow, enrollments: enrollments.results, events: events.results });
+      return Response.json({ workflow, enrollments: enrollments.results, events: events.results, stepStats: await stepStats(id) });
     }
     const { results } = await db.prepare(`SELECT w.*,
         (SELECT COUNT(*) FROM automation_enrollments e WHERE e.workflow_id=w.id AND e.status='ACTIVE') AS active_enrollments,
@@ -89,6 +90,24 @@ export async function POST(request: Request) {
     const now = new Date().toISOString();
 
     if (action === "run") { const r = await processDueEnrollments(); const scans = await runAutomationScans(); return Response.json({ ...r, scans }); }
+    if (action === "simulate") {
+      const contactId = cleanText(body.contactId, 80);
+      const contact = await db.prepare("SELECT id FROM crm_contacts WHERE id=? AND tenant_id=?").bind(contactId, tenant.tenantId).first();
+      if (!contact) return Response.json({ error: "Pick a contact from this company." }, { status: 404 });
+      const steps = Array.isArray(body.steps) ? (body.steps as Step[]).slice(0, 200) : [];
+      return Response.json(await simulateWorkflow(tenant.tenantId, steps, contactId, cleanText(body.trigger, 60) || "MANUAL"));
+    }
+    if (action === "render") {
+      const contactId = cleanText(body.contactId, 80);
+      const contact = await db.prepare("SELECT id FROM crm_contacts WHERE id=? AND tenant_id=?").bind(contactId, tenant.tenantId).first();
+      if (!contact) return Response.json({ error: "Pick a contact from this company." }, { status: 404 });
+      const vars = await varsFor(tenant.tenantId, { contactId, trigger: "MANUAL" });
+      return Response.json({ text: render(String(body.text || "").slice(0, 6000), vars), subject: render(String(body.subject || "").slice(0, 300), vars) });
+    }
+    if (action === "compose") {
+      try { return Response.json(await composeMessage(tenant.tenantId, { kind: body.kind === "sms" ? "sms" : "email", goal: cleanText(body.goal, 500) || "follow up warmly", workflowName: cleanText(body.workflowName, 160), trigger: cleanText(body.trigger, 120), tone: cleanText(body.tone, 120) })); }
+      catch (e) { return Response.json({ error: e instanceof Error ? e.message : "Could not write it." }, { status: 409 }); }
+    }
     if (action === "scan") return Response.json(await runAutomationScans());
     if (action === "enroll_many") {
       const workflowId = cleanText(body.workflowId, 80);

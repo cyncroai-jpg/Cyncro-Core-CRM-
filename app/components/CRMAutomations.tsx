@@ -19,7 +19,7 @@ const STAGES = ["NEW LEAD", "QUALIFIED", "DISCOVERY", "PROPOSAL", "CLOSED WON", 
 export function CRMAutomations({ onFlash }: { onFlash: (m: string) => void }) {
   const [data, setData] = useState<Payload | null>(null);
   const [selectedId, setSelectedId] = useState("");
-  const [detail, setDetail] = useState<{ enrollments: Enrollment[]; events: Ev[] } | null>(null);
+  const [detail, setDetail] = useState<{ enrollments: Enrollment[]; events: Ev[]; stepStats?: Record<number, { ran: number; failed: number }> } | null>(null);
   const [editing, setEditing] = useState<{ id?: string; name: string; description: string; trigger: string; filter: Record<string, string>; steps: Step[]; exitTrigger: string; settings: { reenroll: "active" | "once" | "always"; businessHoursOnly: boolean } } | null>(null);
   const [eventTypes, setEventTypes] = useState<{ slug: string; name: string }[]>([]);
   const [bulk, setBulk] = useState({ source: "", lifecycle: "", tag: "" });
@@ -33,10 +33,15 @@ export function CRMAutomations({ onFlash }: { onFlash: (m: string) => void }) {
   const [full, setFull] = useState<boolean>(() => { try { return localStorage.getItem("cyncro.workflowFull") !== "0"; } catch { return true; } });
   const toggleFull = () => { const n = !full; setFull(n); try { localStorage.setItem("cyncro.workflowFull", n ? "1" : "0"); } catch { /* ignore */ } };
   const [setupOpen, setSetupOpen] = useState(true);
+  const [hist, setHist] = useState<{ past: Step[][]; future: Step[][] }>({ past: [], future: [] });
+  const setSteps = (next: Step[]) => setEditing((e) => { if (!e) return e; setHist((h) => ({ past: [...h.past.slice(-49), e.steps], future: [] })); return { ...e, steps: next }; });
+  const undo = () => setEditing((e) => { if (!e || !hist.past.length) return e; const past = [...hist.past]; const prev = past.pop()!; setHist({ past, future: [e.steps, ...hist.future].slice(0, 50) }); return { ...e, steps: prev }; });
+  const redo = () => setEditing((e) => { if (!e || !hist.future.length) return e; const [next, ...future] = hist.future; setHist({ past: [...hist.past, e.steps], future }); return { ...e, steps: next }; });
+  useEffect(() => { if (!editing) { setHist({ past: [], future: [] }); return; } const k = (ev: KeyboardEvent) => { const t = ev.target as HTMLElement | null; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return; if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); } }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!editing || !full) return; const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setEditing(null); }; window.addEventListener("keydown", onKey); const prev = document.body.style.overflow; document.body.style.overflow = "hidden"; document.body.classList.add("wfFull"); return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev; document.body.classList.remove("wfFull"); }; }, [editing, full]);
 
   const load = () => fetch("/api/crm/automations").then((r) => r.json()).then((d: Payload) => setData(d));
-  const loadDetail = (id: string) => fetch(`/api/crm/automations?id=${id}`).then((r) => (r.ok ? r.json() : null)).then((d: { enrollments: Enrollment[]; events: Ev[] } | null) => setDetail(d));
+  const loadDetail = (id: string) => fetch(`/api/crm/automations?id=${id}`).then((r) => (r.ok ? r.json() : null)).then((d: { enrollments: Enrollment[]; events: Ev[]; stepStats?: Record<number, { ran: number; failed: number }> } | null) => setDetail(d));
   useEffect(() => { void fetch("/api/calendar/event-types").then((r) => (r.ok ? r.json() : null)).then((d: { eventTypes?: { slug: string; name: string }[] } | null) => setEventTypes(d?.eventTypes || [])).catch(() => undefined); }, []);
   useEffect(() => { void load(); void fetch("/api/crm/contacts").then((r) => r.json()).then((d: { contacts?: Contact[] }) => setContacts(d.contacts || [])).catch(() => undefined); }, []);
   useEffect(() => { if (selectedId) void loadDetail(selectedId); else setDetail(null); }, [selectedId]);
@@ -115,7 +120,7 @@ export function CRMAutomations({ onFlash }: { onFlash: (m: string) => void }) {
         <section className={`fxCCPanel fxCCHero auBuilder ${full ? "fullscreen" : ""} ${setupOpen ? "" : "setupClosed"}`}>
           <div className="fxCCHead auBuilderBar">
             <div className="auBuilderTitle"><button className="fxCCMini" onClick={() => setSetupOpen(!setupOpen)} title="Show or hide the setup panel">{setupOpen ? "◧ Hide setup" : "◨ Setup"}</button><div><b>{editing.name || (editing.id ? "Edit workflow" : "New workflow")}</b><small>{triggerLabel(editing.trigger)}{Object.entries(editing.filter).filter(([, v]) => v).length ? " · filtered" : ""}{editing.exitTrigger ? ` · exits on ${triggerLabel(editing.exitTrigger)}` : ""} · {editing.steps.length} step{editing.steps.length === 1 ? "" : "s"}</small></div></div>
-            <div className="cvPaneActions"><div className="wcViewToggle"><button className={view === "canvas" ? "on" : ""} onClick={() => switchView("canvas")}>Canvas</button><button className={view === "list" ? "on" : ""} onClick={() => switchView("list")}>List</button></div><button className="fxCCMini" onClick={toggleFull} title="Toggle full screen">{full ? "⤡ Exit full screen" : "⤢ Full screen"}</button><button className="fxCCMini" onClick={() => setEditing(null)}>Close</button><button className="fxCCPrimary" disabled={busy === "save"} onClick={() => void save()}>{busy === "save" ? "Saving…" : editing.id ? "Save" : "Create and switch on"}</button></div>
+            <div className="cvPaneActions"><button className="fxCCMini" disabled={!hist.past.length} onClick={undo} title="Undo (Ctrl+Z)">↶ Undo</button><button className="fxCCMini" disabled={!hist.future.length} onClick={redo} title="Redo (Ctrl+Shift+Z)">↷ Redo</button><div className="wcViewToggle"><button className={view === "canvas" ? "on" : ""} onClick={() => switchView("canvas")}>Canvas</button><button className={view === "list" ? "on" : ""} onClick={() => switchView("list")}>List</button></div><button className="fxCCMini" onClick={toggleFull} title="Toggle full screen">{full ? "⤡ Exit full screen" : "⤢ Full screen"}</button><button className="fxCCMini" onClick={() => setEditing(null)}>Close</button><button className="fxCCPrimary" disabled={busy === "save"} onClick={() => void save()}>{busy === "save" ? "Saving…" : editing.id ? "Save" : "Create and switch on"}</button></div>
           </div>
           <div className={`auBuilderGrid ${view === "canvas" ? "canvasMode" : ""}`}>
             <div className="auBuilderLeft">
@@ -142,11 +147,11 @@ export function CRMAutomations({ onFlash }: { onFlash: (m: string) => void }) {
               </div>}
             </div>
             {view === "canvas" ? (
-              <WorkflowCanvas steps={editing.steps as EditorStep[]} onChange={(steps) => setEditing((e) => (e ? { ...e, steps: steps as Step[] } : e))} ctx={{ stepTypes: data?.stepTypes || [], triggers: data?.triggers || [], channels: { email: Boolean(data?.channels.email), sms: Boolean(data?.channels.sms) }, workflows: (data?.workflows || []).filter((w) => w.id !== editing.id).map((w) => ({ id: w.id, name: w.name })), eventTypes, stages: STAGES }} triggerLabel={triggerLabel(editing.trigger)} triggerFilter={Object.entries(editing.filter).filter(([, v]) => v).map(([k, v]) => `${k} = ${v}`).join(" · ")} />
+              <WorkflowCanvas steps={editing.steps as EditorStep[]} onChange={(steps) => setSteps(steps as Step[])} ctx={{ stepTypes: data?.stepTypes || [], triggers: data?.triggers || [], channels: { email: Boolean(data?.channels.email), sms: Boolean(data?.channels.sms) }, workflows: (data?.workflows || []).filter((w) => w.id !== editing.id).map((w) => ({ id: w.id, name: w.name })), eventTypes, stages: STAGES }} triggerLabel={triggerLabel(editing.trigger)} triggerFilter={Object.entries(editing.filter).filter(([, v]) => v).map(([k, v]) => `${k} = ${v}`).join(" · ")} trigger={editing.trigger} workflowName={editing.name} stats={editing.id && selectedId === editing.id ? detail?.stepStats : undefined} contacts={contacts.slice(0, 300).map((c) => ({ id: c.id, name: c.full_name || c.name || c.email || c.id }))} onFlash={onFlash} />
             ) : (
             <div className="auSteps">
               <div className="auStep trigger"><i>⚡</i><div><b>{triggerLabel(editing.trigger)}</b><small>{Object.entries(editing.filter).filter(([, v]) => v).map(([k, v]) => `${k} = ${v}`).join(" · ") || "no filter"}</small></div></div>
-              <StepList steps={editing.steps as EditorStep[]} onChange={(steps) => setEditing((e) => (e ? { ...e, steps: steps as Step[] } : e))} ctx={{ stepTypes: data?.stepTypes || [], triggers: data?.triggers || [], channels: { email: Boolean(data?.channels.email), sms: Boolean(data?.channels.sms) }, workflows: (data?.workflows || []).filter((w) => w.id !== editing.id).map((w) => ({ id: w.id, name: w.name })), eventTypes, stages: STAGES }} />
+              <StepList steps={editing.steps as EditorStep[]} onChange={(steps) => setSteps(steps as Step[])} ctx={{ stepTypes: data?.stepTypes || [], triggers: data?.triggers || [], channels: { email: Boolean(data?.channels.email), sms: Boolean(data?.channels.sms) }, workflows: (data?.workflows || []).filter((w) => w.id !== editing.id).map((w) => ({ id: w.id, name: w.name })), eventTypes, stages: STAGES }} />
             </div>
             )}
           </div>

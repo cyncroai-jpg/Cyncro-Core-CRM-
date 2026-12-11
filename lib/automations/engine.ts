@@ -349,6 +349,75 @@ export async function runEnrollment(enrollmentId: string): Promise<void> {
   await finish("FAILED", "Step limit reached");
 }
 
+/** One line of a dry run: where the step sits, what it is, what it would do for this contact, and anything that would stop it. */
+export type TraceLine = { path: string; type: string; label: string; detail: string; preview?: { subject?: string; body: string }; warn?: string; lane?: string; outcome?: "ok" | "stop" | "fail" | "skip" };
+
+/**
+ * Walks the steps for one contact without sending, writing or waiting: conditions use the contact's real data,
+ * messages are rendered with the real merge fields, branches show the lane this person would take
+ * (A/B splits and waits show both lanes, since those depend on chance or on the customer).
+ */
+export async function simulateWorkflow(tenantId: string, steps: Step[], contactId: string, trigger = "MANUAL"): Promise<{ lines: TraceLine[]; contact: string; stops: boolean }> {
+  const { vars, contact, settings } = await buildVars(tenantId, { contactId, trigger });
+  const email = await emailTransportStatus(tenantId); const sms = smsConfigured();
+  const s: State = { tenantId, workflowId: "", enrollmentId: "", ctx: { contactId, trigger }, vars, contact, contactId, settings };
+  const lines: TraceLine[] = []; let stopped = false;
+  const r = (t: unknown) => render(str(t), vars);
+  const walk = (list: Step[], prefix: string, lane?: string) => {
+    list.forEach((step, i) => {
+      if (stopped) return;
+      const path = prefix ? `${prefix}.${i + 1}` : String(i + 1);
+      const label = STEP_TYPES.find((x) => x[0] === step.type)?.[1] || step.type;
+      const line: TraceLine = { path, type: step.type, label, detail: "", lane, outcome: "ok" };
+      const c = contact || {};
+      switch (step.type) {
+        case "SEND_EMAIL": line.preview = { subject: r(step.subject), body: r(step.body) }; line.detail = `to ${str(c.email) || "(no email)"}`; if (!str(c.email)) { line.warn = "This contact has no email, the step would fail."; line.outcome = "fail"; } else if (email.transport === "none") { line.warn = "No email sender connected yet."; line.outcome = "fail"; } break;
+        case "SEND_SMS": line.preview = { body: r(step.body) }; line.detail = `to ${str(c.phone) || "(no phone)"}`; if (!str(c.phone)) { line.warn = "This contact has no phone, the step would fail."; line.outcome = "fail"; } else if (!sms) { line.warn = "Texting isn't connected; the text would be logged, not sent."; } break;
+        case "SEND_BOOKING_LINK": line.preview = { subject: step.via === "sms" ? undefined : r(step.subject), body: r(step.body) }; line.detail = step.via === "sms" ? `text to ${str(c.phone) || "(no phone)"}` : `email to ${str(c.email) || "(no email)"}`; break;
+        case "SEND_REVIEW_REQUEST": line.detail = settings.reviewLink ? `review link ${settings.reviewLink}` : "no review link in Company settings"; if (!settings.reviewLink) { line.warn = "Set the review link in Company settings first."; line.outcome = "fail"; } break;
+        case "REPLY_IN_THREAD": line.preview = { body: r(step.body) }; line.detail = "back on the channel they wrote in"; if (trigger !== "INBOUND_MESSAGE" && trigger !== "SOCIAL_COMMENT") { line.warn = "Only works on message or comment triggers."; line.outcome = "fail"; } break;
+        case "WAIT": line.detail = `pause ${str(step.amount)} ${str(step.unit)}`; break;
+        case "WAIT_UNTIL": line.detail = step.businessHours ? "pause until business hours" : `pause until ${str(step.time)} local`; break;
+        case "IF": { const ok = evaluate(step, s); line.detail = `${str(step.field)} ${str(step.op)} ${str(step.value)} → ${ok ? "true, continue" : "false, stop here"}`; if (!ok) { line.outcome = "stop"; stopped = true; } break; }
+        case "IF_ELSE": { const ok = evaluate(step, s); line.detail = `${str(step.field)} ${str(step.op)} ${str(step.value)} → ${ok ? "Yes lane" : "No lane"}`; lines.push(line); walk(ok ? (step.then as Step[]) || [] : (step.else as Step[]) || [], path, ok ? "Yes" : "No"); return; }
+        case "SPLIT_TEST": { line.detail = `${str(step.percentA || 50)}% A / rest B, random per person; showing both`; lines.push(line); walk((step.then as Step[]) || [], path, "Variant A"); walk((step.else as Step[]) || [], path, "Variant B"); return; }
+        case "WAIT_FOR": { line.detail = `waits up to ${str(step.amount)} ${str(step.unit)} for ${str(step.event)}; showing both lanes`; lines.push(line); walk((step.then as Step[]) || [], path, "Happened"); walk((step.else as Step[]) || [], path, "Timed out"); return; }
+        case "ADD_TAG": case "REMOVE_TAG": line.detail = `tag "${str(step.tag)}"`; if (!str(step.tag)) { line.warn = "No tag set."; line.outcome = "fail"; } break;
+        case "UPDATE_FIELD": line.detail = `${str(step.field)} = ${r(step.value)}`; break;
+        case "LEAD_SCORE": line.detail = `score ${Number(step.delta) >= 0 ? "+" : ""}${str(step.delta)} (now ${str(c.lead_score ?? 0)})`; break;
+        case "SET_LIFECYCLE": line.detail = `lifecycle → ${str(step.lifecycle)}`; break;
+        case "ADD_NOTE": line.preview = { body: r(step.text) }; line.detail = "note on the contact"; break;
+        case "CREATE_TASK": line.preview = { body: r(step.title) }; line.detail = `task for ${str(step.assignee) || vars.rep || "the contact's rep"}, due in ${str(step.dueInDays ?? 1)} day(s)`; break;
+        case "CREATE_DEAL": line.detail = `deal "${r(step.name)}"${Number(step.valueDollars) ? ` ${step.valueDollars}` : ""}`; break;
+        case "MOVE_STAGE": line.detail = `move their deal to ${str(step.stage)}`; break;
+        case "ASSIGN_REP": line.detail = `assign to ${str(step.rep) || "(nobody set)"}`; if (!str(step.rep)) { line.warn = "Pick a teammate."; line.outcome = "fail"; } break;
+        case "ROUND_ROBIN": line.detail = `round-robin across ${str(step.reps) || "(nobody listed)"}`; break;
+        case "NOTIFY_TEAM": line.preview = { body: r(step.message) }; line.detail = `notify ${str(step.to) || vars.rep || "the contact's rep"}`; break;
+        case "POST_TO_CHAT": line.preview = { body: r(step.message) }; line.detail = `#${str(step.channel) || "automations"}`; break;
+        case "ENROLL_WORKFLOW": line.detail = step.workflowId ? "start the other workflow" : "no workflow picked"; break;
+        case "REMOVE_FROM_WORKFLOW": line.detail = "stop other workflows for this contact"; break;
+        case "WEBHOOK": line.detail = `POST ${str(step.url) || "(no URL)"}`; if (!str(step.url)) { line.warn = "No URL."; line.outcome = "fail"; } break;
+        case "CREATE_INVOICE": line.detail = `draft invoice "${r(step.description)}"`; if (!str(c.email)) { line.warn = "Invoices need the contact's email."; line.outcome = "fail"; } break;
+        case "CREATE_JOB": line.detail = `dispatch job "${r(step.serviceType)}" in ${str(step.inDays ?? 1)} day(s)`; break;
+        case "RUN_AGENT": line.detail = `run agent "${str(step.agent)}"`; break;
+        case "END": line.detail = "stops here"; line.outcome = "stop"; stopped = true; break;
+        default: line.detail = "";
+      }
+      lines.push(line);
+    });
+  };
+  walk(steps, "");
+  return { lines, contact: str(contact?.full_name || "contact"), stops: stopped };
+}
+
+/** How many people ran, failed or stopped at each top-level step of a workflow, for the canvas badges. */
+export async function stepStats(workflowId: string): Promise<Record<number, { ran: number; failed: number }>> {
+  const { results } = await coreDb().prepare("SELECT step_index, SUM(CASE WHEN kind IN ('FAILED') THEN 1 ELSE 0 END) AS failed, SUM(CASE WHEN kind NOT IN ('ENROLLED','DONE','FAILED','STOPPED','GOAL_REACHED','HOLD') THEN 1 ELSE 0 END) AS ran FROM automation_events WHERE workflow_id=? AND step_index IS NOT NULL GROUP BY step_index").bind(workflowId).all<{ step_index: number; failed: number; ran: number }>();
+  const out: Record<number, { ran: number; failed: number }> = {};
+  for (const r of results) out[Number(r.step_index)] = { ran: Number(r.ran || 0), failed: Number(r.failed || 0) };
+  return out;
+}
+
 /** Cron entry: resume every enrollment whose wait is over (timed-out WAIT_FOR steps take their else branch). */
 export async function processDueEnrollments(limit = 200): Promise<{ resumed: number }> {
   const db = coreDb();
