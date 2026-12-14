@@ -1,4 +1,6 @@
 import { enforceRateLimit, RateLimitError } from "@/lib/prospecting/rate-limit";
+import { ensureCoreSchema, hasModuleAccess } from "@/lib/core/db";
+import { classifyWebsite, isKnownChain } from "@/lib/prospecting/intel";
 
 type ProspectResult = { googlePlaceId: string | null; businessName: string; category: string; address: string; phone: string | null; website: string | null; rating: number | null; reviewCount: number; source: string };
 type PlacesResult = { id?: string; displayName?: { text?: string }; primaryTypeDisplayName?: { text?: string }; formattedAddress?: string; nationalPhoneNumber?: string; websiteUri?: string; rating?: number; userRatingCount?: number; businessStatus?: string };
@@ -157,30 +159,71 @@ async function searchOpenData(keyword: string, area: string, maximum: number): P
   }).slice(0, maximum);
 }
 
+function splitList(value: unknown, max: number) {
+  const raw = Array.isArray(value) ? value.join(",") : typeof value === "string" ? value : "";
+  return [...new Set(raw.split(/[,;\n|]/).map((item) => item.trim().slice(0, 80)).filter(Boolean))].slice(0, max);
+}
+
+async function searchOne(keyword: string, area: string, radius: number, maximum: number) {
+  const query = `${keyword} in ${area}${radius ? ` within ${radius} miles` : ""}`;
+  const serperKey = process.env.SERPER_API_KEY;
+  const apiKey = process.env.GOOGLE_MAPS_API_KEY;
+  let results: ProspectResult[] = [], source = "OpenStreetMap", providerNotice: string | null = null;
+  if (serperKey) {
+    try { results = await searchSerper(serperKey, query, maximum); source = "Live business index"; }
+    catch (error) { console.error("prospecting.serper.failed", error); providerNotice = "Primary search was unavailable, so Cyncro continued with its backup index."; }
+  }
+  if (!results.length && apiKey) {
+    try { results = await searchGoogle(apiKey, query, maximum); source = "Google Places"; }
+    catch (error) { console.error("prospecting.google.failed", error); providerNotice = "Google was unavailable, so Cyncro used its free open-data provider."; }
+  }
+  if (!results.length) {
+    try { results = await searchOpenData(keyword, area, maximum); source = "OpenStreetMap"; }
+    catch (error) { providerNotice = error instanceof Error ? error.message : "Open data search failed."; }
+  }
+  return { query, results, source, providerNotice, freeMode: !serperKey && (!apiKey || source === "OpenStreetMap") };
+}
+
 export async function POST(request: Request) {
   try {
     enforceRateLimit(request, "business-search", 20, 60_000);
+    await ensureCoreSchema();
+    if (!(await hasModuleAccess(request, "prospecting")))
+      return Response.json({ error: "Prospecting access is required." }, { status: 403 });
     const body = (await request.json()) as Record<string, unknown>;
-    const keyword = text(body.keyword, 80), city = text(body.city, 80), state = text(body.state, 40), zip = text(body.zip, 12);
+    // Bulk mode: comma-separated keywords and cities, e.g. "med spas, salons" × "Miami, Doral".
+    const keywords = splitList(body.keywords ?? body.keyword, 5);
+    const cities = splitList(body.cities ?? body.city, 6);
+    const state = text(body.state, 40), zip = text(body.zip, 12);
     const radius = Math.min(Math.max(Number(body.radius) || 0, 0), 100);
-    const maximum = Math.min(Math.max(Number(body.maximum) || 20, 1), 60);
-    if (!keyword || !city || !state) return Response.json({ error: "Business type, city, and state are required." }, { status: 400 });
-    const area = [city, state, zip].filter(Boolean).join(", ");
-    const query = `${keyword} in ${area}${radius ? ` within ${radius} miles` : ""}`;
-    const serperKey = process.env.SERPER_API_KEY;
-    const apiKey = process.env.GOOGLE_MAPS_API_KEY;
-    let results: ProspectResult[] = [], source = "OpenStreetMap", providerNotice: string | null = null;
-    if (serperKey) {
-      try { results = await searchSerper(serperKey, query, maximum); source = "Live business index"; }
-      catch (error) { console.error("prospecting.serper.failed", error); providerNotice = "Primary search was unavailable, so Cyncro continued with its backup index."; }
+    const maximum = Math.min(Math.max(Number(body.maximum) || 20, 1), 200);
+    if (!keywords.length || !cities.length || !state) return Response.json({ error: "Business type, city, and state are required." }, { status: 400 });
+    const combos = keywords.flatMap((keyword) => cities.map((city) => ({ keyword, area: [city, state, zip].filter(Boolean).join(", ") }))).slice(0, 12);
+    const perQuery = Math.min(100, Math.max(10, Math.ceil((maximum * 1.3) / combos.length)));
+    const runs: Awaited<ReturnType<typeof searchOne>>[] = [];
+    for (let index = 0; index < combos.length; index += 3) {
+      runs.push(...(await Promise.all(combos.slice(index, index + 3).map((combo) => searchOne(combo.keyword, combo.area, radius, perQuery)))));
     }
-    if (!results.length && apiKey) {
-      try { results = await searchGoogle(apiKey, query, maximum); source = "Google Places"; }
-      catch (error) { console.error("prospecting.google.failed", error); providerNotice = "Google was unavailable, so Cyncro used its free open-data provider."; }
-    }
-    if (!results.length) { results = await searchOpenData(keyword, area, maximum); source = "OpenStreetMap"; }
-    const unique = [...new Map(results.map((result) => [resultKey(result), result])).values()].slice(0, maximum);
-    return Response.json({ results: unique, query, source, providerNotice, freeMode: !serperKey && (!apiKey || source === "OpenStreetMap") });
+    const all = runs.flatMap((run) => run.results);
+    const unique = [...new Map(all.map((result) => [resultKey(result), result])).values()];
+    const nameKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\b(llc|inc|co|the)\b/g, "").trim();
+    const nameCounts = new Map<string, number>();
+    unique.forEach((result) => nameCounts.set(nameKey(result.businessName), (nameCounts.get(nameKey(result.businessName)) || 0) + 1));
+    const enriched = unique.slice(0, maximum).map((result) => ({
+      ...result,
+      websiteKind: classifyWebsite(result.website),
+      sameNameCount: nameCounts.get(nameKey(result.businessName)) || 1,
+      knownChain: isKnownChain(result.businessName),
+    }));
+    const sources = [...new Set(runs.map((run) => run.source))];
+    return Response.json({
+      results: enriched,
+      query: runs.map((run) => run.query).join(" · "),
+      queries: runs.length,
+      source: sources.join(" + "),
+      providerNotice: runs.find((run) => run.providerNotice)?.providerNotice || null,
+      freeMode: runs.every((run) => run.freeMode),
+    });
   } catch (error) {
     console.error("prospecting.search.failed", error);
     if (error instanceof RateLimitError) return Response.json({ error: error.message }, { status: error.status });

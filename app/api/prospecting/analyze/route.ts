@@ -1,4 +1,9 @@
 import { enforceRateLimit, RateLimitError } from "@/lib/prospecting/rate-limit";
+import { ensureCoreSchema, hasModuleAccess } from "@/lib/core/db";
+import {
+  aiPitch, analyzeSiteHtml, buildEmailInsights, classifyStage, classifyWebsite,
+  domainAge, fitGrade, guessOwnerEmails, stageFitScore, templatePitch, type SiteIntel,
+} from "@/lib/prospecting/intel";
 
 type Signals = {
   websiteExists: boolean;
@@ -108,6 +113,9 @@ function publicLeadership(html: string) {
 export async function POST(request: Request) {
   try {
     enforceRateLimit(request, "website-analyze", 60, 60_000);
+    await ensureCoreSchema();
+    if (!(await hasModuleAccess(request, "prospecting")))
+      return Response.json({ error: "Prospecting access is required." }, { status: 403 });
     const body = (await request.json()) as Record<string, unknown>;
     const businessName = String(body.businessName || "This business").slice(
       0,
@@ -116,7 +124,10 @@ export async function POST(request: Request) {
     const category = String(body.category || "business").slice(0, 80);
     const rating = Number(body.rating) || 0;
     const reviewCount = Math.max(Number(body.reviewCount) || 0, 0);
-    const website = safeWebsite(body.website);
+    const websiteKind = classifyWebsite(typeof body.website === "string" ? body.website : null);
+    const website = websiteKind === "site" ? safeWebsite(body.website) : null;
+    const sameNameCount = Math.max(1, Number(body.sameNameCount) || 1);
+    let responseMs: number | null = null;
     let html = "";
     let rawHtml = "";
     let sourceUrl = website?.toString() || "";
@@ -126,7 +137,9 @@ export async function POST(request: Request) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12_000);
       try {
+        const started = Date.now();
         const home = await fetchPublicHtml(website, controller.signal);
+        responseMs = Date.now() - started;
         if (home) {
           const pages = [home];
           for (const pageUrl of discoverInternalPages(home.html, home.url)) {
@@ -144,9 +157,7 @@ export async function POST(request: Request) {
     }
 
     const has = (pattern: RegExp) => pattern.test(html);
-    const emails = [...new Set((rawHtml.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || [])
-      .filter((email) => !/example\.|sentry\.|wixpress\.|cloudflare\.|domain\.com/.test(email))
-      .slice(0, 12))];
+    const foundEmails = (rawHtml.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || []).slice(0, 40);
     const extractedPhones = [...new Set((rawHtml.match(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}/g) || [])
       .map((phone) => phone.trim()).slice(0, 12))];
     const socialUrls = [...new Set((rawHtml.match(/https?:\/\/(?:www\.)?(?:facebook|instagram|linkedin)\.com\/[^\s"'<>]+/gi) || [])
@@ -170,23 +181,46 @@ export async function POST(request: Request) {
       instagram: has(/instagram\.com/),
     };
 
+    // ---- Website + contact intelligence ----
+    const finalUrl = websiteReachable ? sourceUrl : null;
+    const site = analyzeSiteHtml(rawHtml, finalUrl);
+    const domain = website ? website.hostname.replace(/^www\./, "") : null;
+    const leadership = publicLeadership(rawHtml);
+    const age = websiteReachable ? await domainAge(domain) : { created: null, years: null };
+    const emailInsights = await buildEmailInsights(foundEmails, guessOwnerEmails(leadership, domain), domain);
+    const deliverable = emailInsights.filter((item) => !item.guessed && item.mx !== false);
+    const intel: SiteIntel = {
+      ...site,
+      websiteKind: website && !websiteReachable ? "none" : websiteKind,
+      domainCreated: age.created,
+      domainAgeYears: age.years,
+      responseMs,
+    };
+    if (websiteKind === "social" && typeof body.website === "string") {
+      if (/facebook|fb\./i.test(body.website)) intel.socials.facebook ||= body.website;
+      if (/instagram/i.test(body.website)) intel.socials.instagram ||= body.website;
+    }
+    const noTracking = !intel.pixels.metaPixel && !intel.pixels.googleAnalytics && !intel.pixels.googleTagManager;
+    const { stage, stageReasons } = classifyStage({
+      businessName,
+      reviewCount,
+      websiteKind: intel.websiteKind,
+      corporateSignals: intel.corporateSignals,
+      domainAgeYears: intel.domainAgeYears,
+      sameNameCount,
+    });
+
     let score = 18;
     const reasons: string[] = [];
     if (reviewCount >= 1000) {
       score += 24;
-      reasons.push(
-        `${reviewCount.toLocaleString()} reviews signal proven demand.`,
-      );
+      reasons.push(`${reviewCount.toLocaleString()} reviews signal proven demand.`);
     } else if (reviewCount >= 300) {
       score += 19;
-      reasons.push(
-        `${reviewCount.toLocaleString()} reviews show strong market traction.`,
-      );
+      reasons.push(`${reviewCount.toLocaleString()} reviews show strong market traction.`);
     } else if (reviewCount >= 75) {
       score += 13;
-      reasons.push(
-        `${reviewCount.toLocaleString()} reviews provide meaningful demand.`,
-      );
+      reasons.push(`${reviewCount.toLocaleString()} reviews provide meaningful demand.`);
     } else if (reviewCount >= 20) {
       score += 7;
       reasons.push("Established local review activity.");
@@ -195,71 +229,91 @@ export async function POST(request: Request) {
       score += 8;
       reasons.push(`Strong ${rating.toFixed(1)}★ reputation.`);
     } else if (rating >= 4) score += 5;
-    if (signals.websiteExists) score += 8;
-    else {
-      score += 4;
-      reasons.push(
-        "No reachable public website found—digital foundation opportunity.",
-      );
-    }
-    if (!signals.booking) {
+    if (intel.websiteKind === "social") {
       score += 14;
-      reasons.push("No observable online booking path.");
+      reasons.push("Uses a social page as its website — prime website build.");
+    } else if (intel.websiteKind === "directory") {
+      score += 10;
+      reasons.push("Only a directory or free builder page — no real website.");
+    } else if (signals.websiteExists) score += 6;
+    else {
+      score += 12;
+      reasons.push("No website found — digital foundation opportunity.");
     }
-    if (!signals.contactForm) {
-      score += 9;
-      reasons.push("No observable contact form.");
+    if (signals.websiteExists) {
+      if (!signals.booking) { score += 10; reasons.push("No online booking path."); }
+      if (!signals.contactForm) { score += 6; reasons.push("No contact form."); }
+      if (!signals.chat) { score += 6; reasons.push("No website chat."); }
+      if (!signals.sms) score += 4;
+      if (!signals.strongCta) score += 4;
+      if (noTracking) { score += 7; reasons.push("No Meta pixel or Google tracking — ads and attribution opportunity."); }
+      if (intel.mobileFriendly === false) { score += 6; reasons.push("Website is not mobile-friendly."); }
+      if (intel.outdated) { score += 5; reasons.push(`Website looks outdated (© ${intel.copyrightYear}).`); }
+      if (intel.ssl === false) { score += 4; reasons.push("No SSL — browsers flag the site as not secure."); }
+      if (responseMs != null && responseMs > 4000) { score += 3; reasons.push("Slow homepage load."); }
     }
-    if (!signals.chat) {
-      score += 8;
-      reasons.push("No observable website chat.");
-    }
-    if (!signals.sms) {
-      score += 7;
-      reasons.push("No observable SMS conversion path.");
-    }
-    if (!signals.strongCta) {
-      score += 7;
-      reasons.push("Primary conversion CTA can be stronger.");
-    }
-    if (signals.facebook || signals.instagram) {
-      score += 4;
-      reasons.push("Social audience can feed automated follow-up.");
-    }
-    score = Math.min(score, 100);
+    if (signals.facebook || signals.instagram || intel.socials.facebook || intel.socials.instagram) score += 3;
+    if (deliverable.length) { score += 4; reasons.push("Reachable email found."); }
+    if (stage === "CORPORATE") score -= 6; // longer sales cycle, gatekeepers
+    score = Math.max(0, Math.min(score, 100));
 
     const gaps = [
-      !signals.booking && "appointment setter",
-      !signals.chat && "AI receptionist",
-      !signals.sms && "SMS follow-up",
-      !signals.contactForm && "high-converting lead capture",
-      !signals.strongCta && "conversion-focused website flow",
+      intel.websiteKind === "none" && "no website",
+      intel.websiteKind === "social" && "a social page instead of a website",
+      intel.websiteKind === "directory" && "no real website of its own",
+      signals.websiteExists && !signals.booking && "no online booking",
+      signals.websiteExists && noTracking && "no ad tracking installed",
+      intel.mobileFriendly === false && "a site that isn't mobile-friendly",
+      intel.outdated && "an outdated website",
+      signals.websiteExists && !signals.chat && "no AI receptionist or chat",
+      signals.websiteExists && !signals.sms && "no SMS follow-up",
     ].filter(Boolean) as string[];
     const solutions = [
-      !signals.chat && "AI Receptionist",
+      (intel.websiteKind !== "site" || intel.outdated || intel.mobileFriendly === false) && "Website Build",
+      signals.websiteExists && !signals.chat && "AI Receptionist",
       !signals.booking && "Appointment Setter",
+      noTracking && "Paid Ads + Tracking",
       !signals.sms && "SMS Follow-Up",
       "Cyncro CRM",
     ].filter(Boolean) as string[];
+    const fit = stageFitScore(stage, intel, reviewCount, deliverable.length > 0);
+    const pitch = await aiPitch(
+      process.env.ANTHROPIC_API_KEY,
+      { businessName, category, stage, rating, reviewCount, gaps, platform: intel.platform, recommended: solutions },
+      templatePitch(businessName, category, gaps, stage),
+    );
 
     return Response.json({
       score,
       rankLabel: rank(score),
-      signals,
-      reasons: reasons.slice(0, 5),
+      signals: {
+        ...signals,
+        intel: {
+          ...intel,
+          stage,
+          stageReasons,
+          stageFit: fit,
+          grade: fitGrade(fit),
+          emailInsights,
+          pitch,
+        },
+      },
+      reasons: reasons.slice(0, 7),
       whyCall: reviewCount
-        ? `${businessName} has visible demand, but its public conversion path leaves revenue on the table.`
-        : `${businessName} has clear room to strengthen lead capture and follow-up.`,
+        ? `${businessName} has visible demand, but ${gaps[0] || "its follow-up path"} is leaving revenue on the table.`
+        : `${businessName} is early — the right foundation now wins the account long-term.`,
       whatFound: gaps.length
-        ? `${gaps.slice(0, 3).join(", ")} ${gaps.length === 1 ? "is" : "are"} not clearly visible.`
+        ? `${gaps.slice(0, 3).join(", ")}.`.replace(/^./, (c) => c.toUpperCase())
         : "Strong public conversion fundamentals; focus the call on speed-to-lead and CRM follow-up.",
-      recommendedSolution: solutions.join(" + "),
-      callOpener: `Hi, I was reviewing ${businessName}'s customer journey. You have a strong ${category.toLowerCase()} presence, and I spotted a few places Cyncro could help convert more inquiries without adding front-desk workload.`,
-      nextAction: `Call ${businessName}, confirm the current lead-response process, then offer a 15-minute conversion demo.`,
-      emails,
+      recommendedSolution: solutions.slice(0, 4).join(" + "),
+      callOpener: pitch.callOpener,
+      nextAction: deliverable.length
+        ? `Call ${businessName}; if no answer, send the email to ${deliverable[0].email} and the SMS.`
+        : `Call ${businessName}, confirm the decision-maker, then offer a 15-minute demo.`,
+      emails: emailInsights.filter((item) => !item.guessed).map((item) => item.email),
       extractedPhones,
-      leadership: publicLeadership(rawHtml),
-      sourceUrls: [sourceUrl, ...socialUrls].filter(Boolean),
+      leadership,
+      sourceUrls: [sourceUrl, ...Object.values(intel.socials), ...socialUrls].filter((value, index, list) => value && list.indexOf(value) === index).slice(0, 15),
       lastExtractedAt: new Date().toISOString(),
     });
   } catch (error) {
