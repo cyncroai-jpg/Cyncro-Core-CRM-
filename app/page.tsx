@@ -9677,7 +9677,41 @@ type ProspectSignal = {
   googleTagManager: boolean;
   tiktokAds: boolean;
   bingAds: boolean;
+  intel?: ProspectIntel;
 };
+
+type LeadStage = "CORPORATE" | "SMALL BUSINESS" | "JUST STARTING";
+type ProspectIntel = {
+  websiteKind: "none" | "social" | "directory" | "site";
+  platform: string | null;
+  pixels: { metaPixel: boolean; googleAnalytics: boolean; googleAds: boolean; googleTagManager: boolean; tiktokPixel: boolean };
+  mobileFriendly: boolean | null;
+  ssl: boolean | null;
+  copyrightYear: number | null;
+  outdated: boolean;
+  socials: Record<string, string>;
+  corporateSignals: string[];
+  domainCreated: string | null;
+  domainAgeYears: number | null;
+  responseMs: number | null;
+  stage: LeadStage;
+  stageReasons: string[];
+  stageFit: number;
+  grade: "A" | "B" | "C" | "D";
+  emailInsights: Array<{ email: string; type: "personal" | "generic"; onDomain: boolean; freeMail: boolean; mx: boolean | null; guessed: boolean }>;
+  pitch: { callOpener: string; emailSubject: string; emailBody: string; sms: string; aiWritten: boolean };
+};
+const leadStages: LeadStage[] = ["JUST STARTING", "SMALL BUSINESS", "CORPORATE"];
+const stageCopy: Record<LeadStage, string> = {
+  "JUST STARTING": "New businesses that need a website, branding and their first systems",
+  "SMALL BUSINESS": "Established local businesses with gaps to fix",
+  CORPORATE: "Multi-location, franchise and corporate accounts",
+};
+function intelOf(prospect: Prospect) { return prospect.signals?.intel; }
+function noRealWebsite(prospect: Prospect) {
+  const kind = intelOf(prospect)?.websiteKind || prospect.websiteKind;
+  return kind ? kind !== "site" : !prospect.website;
+}
 
 type Prospect = {
   id?: string;
@@ -9720,6 +9754,10 @@ type Prospect = {
   aiConfidence?: "high" | "medium" | "low" | null;
   lat?: number | null;
   lng?: number | null;
+  // Lead Finder enrichment from search
+  websiteKind?: "none" | "social" | "directory" | "site";
+  sameNameCount?: number;
+  knownChain?: boolean;
 };
 
 const prospectStatuses = [
@@ -9781,6 +9819,10 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
   const [error, setError] = useState("");
   const [providerNotice, setProviderNotice] = useState("");
   const [freeMode, setFreeMode] = useState(false);
+  const [stageTab, setStageTab] = useState<"ALL" | LeadStage>("ALL");
+  const [filters, setFilters] = useState({ noWebsite: false, hasEmail: false, noTracking: false, platform: "", minGrade: "" });
+  const [pushing, setPushing] = useState(false);
+  const [copied, setCopied] = useState("");
 
   const loadProspects = async () => {
     try {
@@ -9829,6 +9871,70 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
   const callFirst = ranked
     .filter((item) => (item.opportunityScore || 0) >= 80)
     .slice(0, 3);
+  const platforms = useMemo(
+    () => [...new Set(prospects.map((item) => intelOf(item)?.platform).filter((value): value is string => Boolean(value)))].sort(),
+    [prospects],
+  );
+  const filteredRanked = useMemo(() => {
+    const gradeOrder = { A: 4, B: 3, C: 2, D: 1 } as Record<string, number>;
+    return ranked.filter((item) => {
+      const intel = intelOf(item);
+      if (stageTab !== "ALL" && intel?.stage !== stageTab) return false;
+      if (filters.noWebsite && !noRealWebsite(item)) return false;
+      if (filters.hasEmail && !(item.emails?.length)) return false;
+      if (filters.noTracking && (!intel || intel.websiteKind !== "site" || intel.pixels.metaPixel || intel.pixels.googleAnalytics || intel.pixels.googleTagManager)) return false;
+      if (filters.platform && intel?.platform !== filters.platform) return false;
+      if (filters.minGrade && (gradeOrder[intel?.grade || ""] || 0) < gradeOrder[filters.minGrade]) return false;
+      return true;
+    });
+  }, [ranked, stageTab, filters]);
+  const filtersOn = stageTab !== "ALL" || filters.noWebsite || filters.hasEmail || filters.noTracking || Boolean(filters.platform) || Boolean(filters.minGrade);
+  const leaderboards = useMemo(
+    () => leadStages.map((stage) => ({
+      stage,
+      leads: prospects
+        .filter((item) => intelOf(item)?.stage === stage)
+        .sort((a, b) => (intelOf(b)?.stageFit || 0) - (intelOf(a)?.stageFit || 0) || (b.opportunityScore || 0) - (a.opportunityScore || 0))
+        .slice(0, 5),
+      total: prospects.filter((item) => intelOf(item)?.stage === stage).length,
+    })),
+    [prospects],
+  );
+  const noWebsiteResults = results.filter(noRealWebsite).length;
+
+  const copyText = async (label: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(label);
+      window.setTimeout(() => setCopied(""), 1500);
+    } catch {
+      setError("Copy failed. Select the text and copy it manually.");
+    }
+  };
+
+  // Lead Finder → Cyncro CRM: every lead becomes a CRM account + contact (tagged by stage, grade, website status) + pipeline opportunity.
+  const addToCRM = async (records: Prospect[]) => {
+    const ids = records.map((item) => item.id).filter((id): id is string => Boolean(id));
+    if (!ids.length) { setError("Save or analyze prospects first, then add them to the CRM."); return; }
+    setPushing(true);
+    setError("");
+    try {
+      const response = await fetch("/api/crm/convert-prospect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prospectIds: ids }),
+      });
+      const data = (await response.json()) as { imported?: number; failed?: number; error?: string };
+      if (!response.ok) throw new Error(data.error || "CRM import failed.");
+      await loadProspects();
+      window.dispatchEvent(new CustomEvent("cyncro:data-changed", { detail: { entity: "contact", action: "lead-finder-import" } }));
+      setMessage(`${data.imported || 0} leads added to Cyncro CRM · Contacts tagged by stage and grade, opportunities in your pipeline${data.failed ? ` · ${data.failed} need attention` : ""}.`);
+    } catch (pushError) {
+      setError(pushError instanceof Error ? pushError.message : "CRM import failed.");
+    } finally {
+      setPushing(false);
+    }
+  };
 
   const setField = (field: keyof typeof form, value: string) =>
     setForm((current) => ({ ...current, [field]: value }));
@@ -9850,6 +9956,7 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
         source?: string;
         providerNotice?: string;
         freeMode?: boolean;
+        queries?: number;
       };
       if (!response.ok) {
         throw new Error(data.error || "Search failed.");
@@ -9857,7 +9964,8 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
       setResults(data.results || []);
       setProviderNotice(data.providerNotice || "");
       setFreeMode(data.freeMode || false);
-      setMessage(`${data.results?.length || 0} real businesses found${data.source ? ` via ${data.source}` : ""}.`);
+      const found = data.results || [];
+      setMessage(`${found.length} real businesses found${(data.queries || 1) > 1 ? ` across ${data.queries} searches` : ""}${data.source ? ` via ${data.source}` : ""} · ${found.filter(noRealWebsite).length} with no real website.`);
     } catch (searchError) {
       setError(
         searchError instanceof Error ? searchError.message : "Search failed.",
@@ -9927,7 +10035,7 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
     const response = await fetch("/api/prospecting/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(saved),
+      body: JSON.stringify({ ...saved, sameNameCount: prospect.sameNameCount || saved.sameNameCount || 1 }),
     });
     const analysis = (await response.json()) as Record<string, unknown> & {
       error?: string;
@@ -10166,6 +10274,24 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
       "Revenue Confidence",
       "Opportunity Score",
       "Priority",
+      "Lead Stage",
+      "Lead Grade",
+      "Stage Fit",
+      "Website Type",
+      "Website Platform",
+      "Meta Pixel",
+      "Google Tracking",
+      "Mobile Friendly",
+      "Copyright Year",
+      "Domain Age (Years)",
+      "Facebook",
+      "Instagram",
+      "LinkedIn",
+      "Email Status",
+      "Owner / Leadership",
+      "Email Subject",
+      "Email Pitch",
+      "SMS Pitch",
       "Assigned Rep",
       "Status",
       "Why Call",
@@ -10190,6 +10316,24 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
       item.revenueConfidence,
       item.opportunityScore,
       item.rankLabel,
+      intelOf(item)?.stage,
+      intelOf(item)?.grade,
+      intelOf(item)?.stageFit,
+      intelOf(item)?.websiteKind || item.websiteKind || (item.website ? "site" : "none"),
+      intelOf(item)?.platform,
+      intelOf(item) ? (intelOf(item)?.pixels.metaPixel ? "Yes" : "No") : "",
+      intelOf(item) ? (intelOf(item)?.pixels.googleAnalytics || intelOf(item)?.pixels.googleTagManager ? "Yes" : "No") : "",
+      intelOf(item)?.mobileFriendly == null ? "" : intelOf(item)?.mobileFriendly ? "Yes" : "No",
+      intelOf(item)?.copyrightYear,
+      intelOf(item)?.domainAgeYears,
+      intelOf(item)?.socials.facebook,
+      intelOf(item)?.socials.instagram,
+      intelOf(item)?.socials.linkedin,
+      (intelOf(item)?.emailInsights || []).filter((entry) => !entry.guessed).map((entry) => `${entry.email} (${entry.mx === false ? "bad domain" : entry.mx ? "domain verified" : "unchecked"})`),
+      item.leadership || [],
+      intelOf(item)?.pitch.emailSubject,
+      intelOf(item)?.pitch.emailBody,
+      intelOf(item)?.pitch.sms,
       item.assignedRep,
       item.status,
       item.whyCall,
@@ -10320,18 +10464,23 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
                   {importing ? "SAVING + IMPORTING…" : "SAVE ALL + IMPORT TO CRM"}
                 </button>
               )}
-              <button onClick={() => exportProspects(results.length ? results : ranked)} disabled={!results.length && !ranked.length}>EXPORT CSV</button>
+              <button onClick={() => exportProspects(results.length ? results : filteredRanked)} disabled={!results.length && !filteredRanked.length}>EXPORT CSV</button>
+              {filteredRanked.length > 0 && (
+                <button className="lfAddCrm" onClick={() => void addToCRM(filteredRanked)} disabled={pushing || analyzing}>
+                  {pushing ? "ADDING…" : `ADD ${filteredRanked.length}${filtersOn ? " FILTERED" : ""} TO CYNCRO CRM`}
+                </button>
+              )}
             </div>
           </div>
 
           <div className="ccSearchBar">
-            <label>BUSINESS TYPE<input value={form.keyword} onChange={(event) => setField("keyword", event.target.value)} placeholder="Med spas" /></label>
-            <label>CITY<input value={form.city} onChange={(event) => setField("city", event.target.value)} placeholder="Miami" /></label>
+            <label>BUSINESS TYPES · COMMA = BULK<input value={form.keyword} onChange={(event) => setField("keyword", event.target.value)} placeholder="Med spas, hair salons, HVAC" /></label>
+            <label>CITIES · COMMA = BULK<input value={form.city} onChange={(event) => setField("city", event.target.value)} placeholder="Miami, Doral, Hialeah" /></label>
             <label>STATE<input value={form.state} onChange={(event) => setField("state", event.target.value)} placeholder="FL" /></label>
             <label>ZIP<input value={form.zip} onChange={(event) => setField("zip", event.target.value)} placeholder="Optional" /></label>
             <label>MAX
               <select value={form.maximum} onChange={(event) => setField("maximum", event.target.value)}>
-                <option>10</option><option>20</option><option>40</option><option>60</option>
+                <option>10</option><option>20</option><option>40</option><option>60</option><option>100</option><option>150</option><option>200</option>
               </select>
             </label>
             <button className="primary" onClick={search} disabled={searching}>{searching ? "SEARCHING…" : "FIND BUSINESSES ↗"}</button>
@@ -10343,7 +10492,7 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
           {results.length > 0 && (
             <section className="ccPanel">
               <header>
-                <div><small>SEARCH RESULTS</small><b>{results.length} real businesses</b></div>
+                <div><small>SEARCH RESULTS</small><b>{results.length} real businesses · {noWebsiteResults} with no real website</b></div>
                 <em>LIVE</em>
               </header>
               <div className="ccScroll" style={{ maxHeight: 250 }}>
@@ -10354,7 +10503,14 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
                       <div key={prospectIdentity(result)}>
                         <div><b>{result.businessName}</b><small>{result.category} · {result.address}</small></div>
                         <span>{result.rating ? `${result.rating.toFixed(1)} ★ · ${result.reviewCount.toLocaleString()} reviews` : `${result.reviewCount.toLocaleString()} reviews`}</span>
-                        {result.website ? <a href={result.website} target="_blank" rel="noreferrer">SITE ↗</a> : <span />}
+                        {result.website && result.websiteKind !== "social" && result.websiteKind !== "directory" ? <a href={result.website} target="_blank" rel="noreferrer">SITE ↗</a> : (
+                          <span className="lfBadges">
+                            {!result.website && <i className="leadBadge hot">NO WEBSITE</i>}
+                            {result.websiteKind === "social" && <i className="leadBadge hot">SOCIAL PAGE ONLY</i>}
+                            {result.websiteKind === "directory" && <i className="leadBadge hot">DIRECTORY PAGE ONLY</i>}
+                          </span>
+                        )}
+                        {(result.knownChain || (result.sameNameCount || 1) >= 3) && <i className="leadBadge lfChain">CHAIN · {result.sameNameCount || 1} LOCATIONS</i>}
                         {saved ? (
                           <button className="saved" onClick={() => setSelected(saved)}>✓ SAVED</button>
                         ) : (
@@ -10368,15 +10524,61 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
             </section>
           )}
 
+          <section className="ccPanel leadLeaderboards">
+            <header>
+              <div><small>LEAD RANKINGS BY STAGE</small><b>Best leads in each tier · graded A–D by Cyncro fit</b></div>
+              <em>{prospects.filter((item) => intelOf(item)).length} GRADED</em>
+            </header>
+            <div className="leaderboardGrid">
+              {leaderboards.map((board) => (
+                <article key={board.stage}>
+                  <header><b>{board.stage}</b><em>{board.total}</em></header>
+                  <p>{stageCopy[board.stage]}</p>
+                  {board.leads.length ? board.leads.map((lead, index) => (
+                    <button key={lead.id} onClick={() => setSelected(lead)}>
+                      <span>{index + 1}</span>
+                      <div><b>{lead.businessName}</b><small>{lead.category} · {lead.reviewCount} reviews{noRealWebsite(lead) ? " · no website" : ""}</small></div>
+                      <i className={`grade grade${intelOf(lead)?.grade}`}>{intelOf(lead)?.grade}</i>
+                    </button>
+                  )) : <small className="leaderEmpty">Analyze prospects to fill this tier.</small>}
+                  <div className="leaderActions">
+                    <button className="leaderView" onClick={() => { setStageTab(board.stage); document.getElementById("prospect-database")?.scrollIntoView({ behavior: "smooth" }); }}>View all {board.stage.toLowerCase()} →</button>
+                    {board.total > 0 && <button className="leaderView" onClick={() => void addToCRM(prospects.filter((item) => intelOf(item)?.stage === board.stage))} disabled={pushing}>Add {board.total} to CRM</button>}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+
           <div className="ccGrid3">
             <section className="ccPanel" id="prospect-database">
               <header>
-                <div><small>TOP PROSPECTS</small><b>Ranked by opportunity score</b></div>
+                <div><small>TOP PROSPECTS</small><b>Ranked by opportunity score{filtersOn ? ` · ${filteredRanked.length} of ${ranked.length}` : ""}</b></div>
                 <em>LIVE</em>
               </header>
+              <div className="leadFilterBar">
+                <div className="stageTabs">
+                  {(["ALL", ...leadStages] as const).map((tab) => (
+                    <button key={tab} className={stageTab === tab ? "active" : ""} onClick={() => setStageTab(tab)}>{tab}</button>
+                  ))}
+                </div>
+                <label><input type="checkbox" checked={filters.noWebsite} onChange={(event) => setFilters({ ...filters, noWebsite: event.target.checked })} /> No real website</label>
+                <label><input type="checkbox" checked={filters.hasEmail} onChange={(event) => setFilters({ ...filters, hasEmail: event.target.checked })} /> Has email</label>
+                <label><input type="checkbox" checked={filters.noTracking} onChange={(event) => setFilters({ ...filters, noTracking: event.target.checked })} /> No ad tracking</label>
+                <select value={filters.platform} onChange={(event) => setFilters({ ...filters, platform: event.target.value })}>
+                  <option value="">Any platform</option>
+                  {platforms.map((platform) => <option key={platform}>{platform}</option>)}
+                </select>
+                <select value={filters.minGrade} onChange={(event) => setFilters({ ...filters, minGrade: event.target.value })}>
+                  <option value="">Any grade</option>
+                  <option value="A">Grade A</option>
+                  <option value="B">B or better</option>
+                  <option value="C">C or better</option>
+                </select>
+              </div>
               <div className="ccScroll">
                 <div className="ccRank">
-                  {ranked.map((prospect, index) => {
+                  {filteredRanked.map((prospect, index) => {
                     const score = prospect.opportunityScore;
                     const hot = (score || 0) >= 80;
                     return (
@@ -10386,6 +10588,13 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
                           <b>{prospect.businessName}</b>
                           <small>{prospect.category} · {prospect.address}</small>
                           {score != null && <i className={`ccTag ${hot ? "" : "muted"}`}>{hot ? "CALL FIRST" : prospect.rankLabel || "SCORED"}</i>}
+                          {intelOf(prospect) && (
+                            <small className="leadTags">
+                              <i className={`grade grade${intelOf(prospect)?.grade}`}>{intelOf(prospect)?.grade}</i>
+                              {intelOf(prospect)?.stage}
+                              {noRealWebsite(prospect) ? " · NO WEBSITE" : intelOf(prospect)?.platform ? ` · ${intelOf(prospect)?.platform}` : ""}
+                            </small>
+                          )}
                         </span>
                         <span className={`ccScoreRing ${score == null ? "unscored" : ""}`} style={{ "--pct": score ?? 0 } as CSSProperties}>
                           <b>{score ?? "—"}</b>
@@ -10393,7 +10602,7 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
                       </button>
                     );
                   })}
-                  {!ranked.length && <div className="ccEmpty">No prospects saved yet.<br />Search a market above, then save or analyze the results.</div>}
+                  {!filteredRanked.length && <div className="ccEmpty">{ranked.length ? "No prospects match these filters." : <>No prospects saved yet.<br />Search a market above, then save or analyze the results.</>}</div>}
                 </div>
               </div>
             </section>
@@ -10580,6 +10789,86 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
                 </a>
               )}
             </div>
+            {intelOf(selected) && (() => {
+              const intel = intelOf(selected)!;
+              const yes = (value: boolean | null) => (value == null ? "—" : value ? "Yes" : "No");
+              const kindLabel = { none: "No website", social: "Social page only", directory: "Directory / free page", site: "Own website" }[intel.websiteKind];
+              return (
+                <>
+                  <div className="leadStageCard">
+                    <div>
+                      <small>LEAD STAGE</small>
+                      <b>{intel.stage}</b>
+                      <p>{intel.stageReasons.join(" · ")}</p>
+                    </div>
+                    <div className={`gradeBig grade${intel.grade}`}>{intel.grade}<small>FIT {intel.stageFit}</small></div>
+                  </div>
+                  <div className="intelGrid">
+                    {[
+                      ["Website", kindLabel],
+                      ["Platform", intel.platform || "—"],
+                      ["Meta pixel", yes(intel.websiteKind === "site" ? intel.pixels.metaPixel : null)],
+                      ["Google tracking", yes(intel.websiteKind === "site" ? intel.pixels.googleAnalytics || intel.pixels.googleTagManager : null)],
+                      ["Google Ads tag", yes(intel.websiteKind === "site" ? intel.pixels.googleAds : null)],
+                      ["Mobile friendly", yes(intel.mobileFriendly)],
+                      ["SSL secure", yes(intel.ssl)],
+                      ["Last updated", intel.copyrightYear ? `© ${intel.copyrightYear}${intel.outdated ? " · outdated" : ""}` : "—"],
+                      ["Domain age", intel.domainAgeYears != null ? `${intel.domainAgeYears} yrs` : "—"],
+                      ["Load time", intel.responseMs != null ? `${(intel.responseMs / 1000).toFixed(1)}s` : "—"],
+                    ].map(([label, value]) => (
+                      <span key={label}><small>{label}</small><b>{value}</b></span>
+                    ))}
+                  </div>
+                  {Object.keys(intel.socials).length > 0 && (
+                    <div className="socialLinks">
+                      {Object.entries(intel.socials).map(([network, url]) => (
+                        <a key={network} href={url} target="_blank" rel="noreferrer">{network.toUpperCase()} ↗</a>
+                      ))}
+                    </div>
+                  )}
+                  {intel.emailInsights.length > 0 && (
+                    <div className="emailInsights">
+                      <small>EMAILS · RANKED BEST FIRST</small>
+                      {intel.emailInsights.map((entry) => (
+                        <p key={entry.email}>
+                          <a href={`mailto:${entry.email}`}>{entry.email}</a>
+                          <em className={entry.guessed ? "guess" : entry.mx === false ? "bad" : entry.mx ? "ok" : ""}>
+                            {entry.guessed ? "OWNER GUESS · UNVERIFIED" : entry.mx === false ? "DOMAIN CAN'T RECEIVE" : entry.mx ? "DOMAIN VERIFIED" : "UNCHECKED"}
+                            {!entry.guessed && entry.type === "personal" ? " · PERSONAL" : ""}
+                          </em>
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                  {selected.leadership && selected.leadership.length > 0 && (
+                    <div className="emailInsights">
+                      <small>OWNER / DECISION-MAKERS</small>
+                      {selected.leadership.map((person) => <p key={person}>{person}</p>)}
+                    </div>
+                  )}
+                  <div className="pitchCards">
+                    <small>{intel.pitch.aiWritten ? "WRITTEN FOR THIS BUSINESS" : "OUTREACH TEMPLATES"}</small>
+                    <section>
+                      <header><b>Call opener</b><button onClick={() => void copyText("call", intel.pitch.callOpener)}>{copied === "call" ? "COPIED" : "COPY"}</button></header>
+                      <p>{intel.pitch.callOpener}</p>
+                    </section>
+                    <section>
+                      <header><b>Email · {intel.pitch.emailSubject}</b><button onClick={() => void copyText("email", `Subject: ${intel.pitch.emailSubject}\n\n${intel.pitch.emailBody}`)}>{copied === "email" ? "COPIED" : "COPY"}</button></header>
+                      <p>{intel.pitch.emailBody}</p>
+                      {selected.emails?.[0] && (
+                        <a href={`mailto:${selected.emails[0]}?subject=${encodeURIComponent(intel.pitch.emailSubject)}&body=${encodeURIComponent(intel.pitch.emailBody)}`}>OPEN IN EMAIL ↗</a>
+                      )}
+                    </section>
+                    <section>
+                      <header><b>Text message</b><button onClick={() => void copyText("sms", intel.pitch.sms)}>{copied === "sms" ? "COPIED" : "COPY"}</button></header>
+                      <p>{intel.pitch.sms}</p>
+                      {selected.phone && <a href={`sms:${selected.phone}?&body=${encodeURIComponent(intel.pitch.sms)}`}>OPEN IN MESSAGES ↗</a>}
+                    </section>
+                  </div>
+                  <button className="drawerReanalyze" onClick={() => runAnalysis(selected)}>↻ RE-SCAN WEBSITE</button>
+                </>
+              );
+            })()}
             {selected.emails?.length || selected.extractedPhones?.length ? (
               <div className="drawerBrief">
                 <section>
@@ -10689,7 +10978,7 @@ function CyncroProspecting({ onOpenCRM }: { onOpenCRM: () => void }) {
                 className="drawerAnalyze"
                 onClick={() => void convertToCRM(selected)}
               >
-                CONVERT TO CRM ACCOUNT + OPPORTUNITY →
+                ADD TO CYNCRO CRM · ACCOUNT + CONTACT + OPPORTUNITY →
               </button>
               <label>
                 Self-reported annual revenue

@@ -25358,3 +25358,67 @@ body.wfFull .cyAiFab{display:none}
 .auHookKeys small{display:block;font-size:8.5px;letter-spacing:.14em;color:#8f858b;margin-bottom:5px}.auHookKeys div{display:flex;flex-wrap:wrap;gap:5px}.auHookKeys button{border:1px solid #3d353a;background:#141114;color:#ff8fa3;border-radius:6px;padding:3px 7px;font-size:10.5px;font-family:ui-monospace,Menlo,monospace;cursor:pointer}
 .auHook.compact{margin-top:10px}
 .wcHookResult{border-radius:9px;padding:8px 10px;font-size:12px;background:#1b2a1d;color:#cfe9d5}.wcHookResult.bad{background:#3a1518;color:#ffd0d6}.wcHookResult b{display:block;word-break:break-all}.wcHookResult pre{margin:6px 0 0;white-space:pre-wrap;font-size:11px;opacity:.9}
+
+/* ---- Cyncro Lead Finder (D7-style lead intelligence) ---- */
+.leadBadge { display: inline-block; margin-top: 4px; margin-right: 4px; border: 1px solid #3a2e30; border-radius: 4px; padding: 2px 6px; font-size: 8px; font-style: normal; letter-spacing: .08em; color: #a99da0; }
+.leadBadge.hot { border-color: #a71f35; color: #f0a3b0; background: rgba(167, 31, 53, .12); }
+.leadBadge.lfChain { margin-top: 0; }
+.lfBadges { display: flex; flex-wrap: wrap; gap: 2px; }
+.ccTopActions .lfAddCrm { background: #a71f35; color: #fff; border-color: #a71f35; }
+.leadLeaderboards .leaderboardGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px; }
+.leaderboardGrid article { border: 1px solid #30282a; border-radius: 10px; background: #100e0f; padding: 14px; display: grid; gap: 6px; align-content: start; }
+.leaderboardGrid article > header { display: flex; justify-content: space-between; align-items: center; padding: 0; border: 0; background: none; position: static; }
+.leaderboardGrid article > header b { font-size: 11px; letter-spacing: .12em; color: #fff; }
+.leaderboardGrid article > header em { font-style: normal; font-size: 10px; color: #a71f35; }
+.leaderboardGrid article > p { font-size: 10px; color: #8f8587; margin: 0 0 6px; }
+.leaderboardGrid article > button { display: grid; grid-template-columns: 18px 1fr auto; gap: 8px; align-items: center; text-align: left; border: 1px solid #241d1f; border-radius: 6px; background: #0b0a0a; padding: 8px; color: #fff; cursor: pointer; }
+.leaderboardGrid article > button:hover { border-color: #a71f35; }
+.leaderboardGrid article > button span { font-size: 10px; color: #8f8587; }
+.leaderboardGrid article > button b { display: block; font-size: 11px; }
+.leaderboardGrid article > button small { font-size: 9px; color: #8f8587; }
+.leaderEmpty { font-size: 10px; color: #6f6668; padding: 8px 0; }
+.leaderActions { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.leaderView { background: none; border: none; color: #f0a3b0; font-size: 10px; text-align: left; cursor: pointer; padding: 0; }
+.leaderView:disabled { opacity: .5; }
+.grade { display: inline-grid; place-items: center; min-width: 20px; height: 20px; border-radius: 5px; font-style: normal; font-weight: 700; font-size: 10px; margin-right: 6px; }
+.gradeA { background: #1f5c3a; color: #b8f0cf; }
+.gradeB { background: #2b4a1f; color: #d3f0b8; }
+.gradeC { background: #5c4a1f; color: #f0deb8; }
+.gradeD { background: #3a2e30; color: #c9bcbe; }
+.leadTags { display: flex !important; align-items: center; margin-top: 4px; font-size: 9px; letter-spacing: .06em; color: #a99da0; }
+.leadFilterBar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #241d1f; font-size: 10px; color: #a99da0; }
+.leadFilterBar label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.leadFilterBar select { background: #100e0f; color: #fff; border: 1px solid #30282a; border-radius: 6px; padding: 5px 8px; font-size: 10px; }
+.stageTabs { display: flex; border: 1px solid #30282a; border-radius: 8px; overflow: hidden; }
+.stageTabs button { background: #100e0f; color: #a99da0; border: none; padding: 6px 9px; font-size: 9px; letter-spacing: .08em; cursor: pointer; }
+.stageTabs button.active { background: #a71f35; color: #fff; }
+.leadStageCard { display: flex; justify-content: space-between; gap: 12px; margin-top: 14px; border: 1px solid #30282a; border-radius: 8px; background: #100e0f; padding: 12px; }
+.leadStageCard small { font-size: 8px; letter-spacing: .12em; color: #8f8587; }
+.leadStageCard b { display: block; font-size: 14px; color: #fff; margin: 4px 0; }
+.leadStageCard p { font-size: 10px; color: #a99da0; margin: 0; }
+.gradeBig { display: grid; place-items: center; min-width: 64px; border-radius: 8px; font-size: 26px; font-weight: 800; }
+.gradeBig small { font-size: 8px; color: inherit; opacity: .8; }
+.intelGrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 10px; }
+.intelGrid span { border: 1px solid #30282a; border-radius: 6px; background: #100e0f; padding: 8px; display: grid; gap: 2px; }
+.intelGrid small { font-size: 8px; letter-spacing: .08em; color: #8f8587; }
+.intelGrid b { font-size: 11px; color: #fff; }
+.socialLinks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.socialLinks a { border: 1px solid #30282a; border-radius: 5px; padding: 5px 8px; font-size: 9px; color: #f0a3b0; text-decoration: none; }
+.emailInsights { margin-top: 12px; border: 1px solid #30282a; border-radius: 8px; padding: 10px; background: #100e0f; }
+.emailInsights small { font-size: 8px; letter-spacing: .12em; color: #8f8587; }
+.emailInsights p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; font-size: 11px; color: #fff; margin: 6px 0 0; }
+.emailInsights a { color: #fff; }
+.emailInsights em { font-style: normal; font-size: 8px; letter-spacing: .06em; color: #8f8587; }
+.emailInsights em.ok { color: #75c798; }
+.emailInsights em.bad { color: #e0556c; }
+.emailInsights em.guess { color: #e0c070; }
+.pitchCards { margin-top: 12px; display: grid; gap: 8px; }
+.pitchCards > small { font-size: 8px; letter-spacing: .12em; color: #8f8587; }
+.pitchCards section { border: 1px solid #30282a; border-radius: 8px; background: #100e0f; padding: 10px; }
+.pitchCards header { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 0; border: 0; background: none; position: static; }
+.pitchCards header b { font-size: 11px; color: #fff; }
+.pitchCards header button { background: #a71f35; color: #fff; border: none; border-radius: 5px; padding: 4px 8px; font-size: 9px; cursor: pointer; }
+.pitchCards p { white-space: pre-wrap; font-size: 11px; line-height: 1.5; color: #c9bcbe; margin: 8px 0; }
+.pitchCards a { font-size: 9px; color: #f0a3b0; }
+.drawerReanalyze { margin-top: 10px; width: 100%; background: none; border: 1px solid #30282a; color: #a99da0; border-radius: 6px; padding: 8px; font-size: 10px; cursor: pointer; }
+@media (max-width: 900px) { .leadLeaderboards .leaderboardGrid { grid-template-columns: 1fr; } }

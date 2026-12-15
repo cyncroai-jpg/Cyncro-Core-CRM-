@@ -1,5 +1,11 @@
 import { enforceRateLimit, RateLimitError } from "@/lib/prospecting/rate-limit";
 import { env } from "cloudflare:workers";
+import { requireTenant } from "@/lib/core/tenantAuth";
+import { companySettings } from "@/lib/core/companySettings";
+import {
+  aiPitch, analyzeSiteHtml, buildEmailInsights, classifyStage, classifyWebsite,
+  domainAge, fitGrade, guessOwnerEmails, stageFitScore, templatePitch, type SiteIntel,
+} from "@/lib/prospecting/intel";
 type CfEnv = Record<string, string | undefined>;
 
 async function aiLeadIntelligence(params: {
@@ -141,6 +147,7 @@ function safeWebsite(value: unknown) {
   if (!["http:", "https:"].includes(url.protocol))
     throw new Error("Unsupported website URL.");
   const host = url.hostname.toLowerCase();
+  if ((env as CfEnv).PROSPECTING_ALLOW_LOCAL === "1" && (host === "localhost" || host === "127.0.0.1")) return url;
   if (
     host === "localhost" ||
     host.endsWith(".local") ||
@@ -224,6 +231,9 @@ function publicLeadership(html: string) {
 export async function POST(request: Request) {
   try {
     enforceRateLimit(request, "website-analyze", 60, 60_000);
+    const cfEnv = env as CfEnv;
+    const tenant = await requireTenant(request);
+    if (tenant instanceof Response) return tenant;
     const body = (await request.json()) as Record<string, unknown>;
     const businessName = String(body.businessName || "This business").slice(
       0,
@@ -232,7 +242,11 @@ export async function POST(request: Request) {
     const category = String(body.category || "business").slice(0, 80);
     const rating = Number(body.rating) || 0;
     const reviewCount = Math.max(Number(body.reviewCount) || 0, 0);
-    const website = safeWebsite(body.website);
+    // Social pages and directory listings are not a real website: classify them, don't crawl them.
+    const websiteKind = classifyWebsite(typeof body.website === "string" ? body.website : null);
+    const website = websiteKind === "site" ? safeWebsite(body.website) : null;
+    const sameNameCount = Math.max(1, Number(body.sameNameCount) || 1);
+    let responseMs: number | null = null;
     let html = "";
     let rawHtml = "";
     let sourceUrl = website?.toString() || "";
@@ -242,7 +256,9 @@ export async function POST(request: Request) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12_000);
       try {
+        const started = Date.now();
         const home = await fetchPublicHtml(website, controller.signal);
+        responseMs = Date.now() - started;
         if (home) {
           const pages = [home];
           for (const pageUrl of discoverInternalPages(home.html, home.url)) {
@@ -260,7 +276,8 @@ export async function POST(request: Request) {
     }
 
     const has = (pattern: RegExp) => pattern.test(html);
-    const emails = [...new Set((rawHtml.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || [])
+    const foundEmails = (rawHtml.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || []).slice(0, 40);
+    const emails = [...new Set(foundEmails
       .filter((email) => !/example\.|sentry\.|wixpress\.|cloudflare\.|domain\.com/.test(email))
       .slice(0, 12))];
     const extractedPhones = [...new Set((rawHtml.match(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}/g) || [])
@@ -291,6 +308,28 @@ export async function POST(request: Request) {
       tiktokAds: has(/analytics\.tiktok\.com|tiktok\.com\/i18n\/pixel|ttq\.load\(/),
       bingAds: has(/bat\.bing\.com|microsoft\.com\/clarity|clarity\.ms\/tag/),
     };
+
+    // ---- Lead intelligence (website platform, pixels, mobile, SSL, age, socials, email quality, stage) ----
+    const finalUrl = websiteReachable ? sourceUrl : null;
+    const site = analyzeSiteHtml(rawHtml, finalUrl);
+    const domain = website ? website.hostname.replace(/^www\./, "") : null;
+    const leadership = publicLeadership(rawHtml);
+    const age = websiteReachable ? await domainAge(domain) : { created: null, years: null };
+    const emailInsights = await buildEmailInsights(foundEmails, guessOwnerEmails(leadership, domain), domain);
+    const deliverable = emailInsights.filter((item) => !item.guessed && item.mx !== false);
+    const intel: SiteIntel = {
+      ...site,
+      websiteKind: website && !websiteReachable ? "none" : websiteKind,
+      domainCreated: age.created,
+      domainAgeYears: age.years,
+      responseMs,
+    };
+    if (websiteKind === "social" && typeof body.website === "string") {
+      if (/facebook|fb\./i.test(body.website)) intel.socials.facebook ||= body.website;
+      if (/instagram/i.test(body.website)) intel.socials.instagram ||= body.website;
+    }
+    const noTracking = !intel.pixels.metaPixel && !intel.pixels.googleAnalytics && !intel.pixels.googleTagManager;
+    const { stage, stageReasons } = classifyStage({ businessName, reviewCount, websiteKind: intel.websiteKind, corporateSignals: intel.corporateSignals, domainAgeYears: intel.domainAgeYears, sameNameCount });
 
     let score = 18;
     const reasons: string[] = [];
@@ -363,9 +402,26 @@ export async function POST(request: Request) {
       score += 3;
       reasons.push("Google Tag Manager detected — technically set up for conversion tracking.");
     }
-    score = Math.min(score, 100);
+    if (intel.websiteKind === "social") { score += 6; reasons.push("Uses a social page as its website — prime website build."); }
+    else if (intel.websiteKind === "directory") { score += 4; reasons.push("Only a directory or free builder page — no real website."); }
+    if (signals.websiteExists) {
+      if (noTracking) { score += 5; reasons.push("No Meta pixel or Google tracking — ads and attribution opportunity."); }
+      if (intel.mobileFriendly === false) { score += 4; reasons.push("Website is not mobile-friendly."); }
+      if (intel.outdated) { score += 3; reasons.push(`Website looks outdated (© ${intel.copyrightYear}).`); }
+      if (intel.ssl === false) { score += 2; reasons.push("No SSL — browsers flag the site as not secure."); }
+      if (responseMs != null && responseMs > 4000) { score += 2; reasons.push("Slow homepage load."); }
+    }
+    if (deliverable.length) { score += 3; reasons.push("Reachable email found."); }
+    if (stage === "CORPORATE") score -= 6; // longer sales cycle, gatekeepers
+    score = Math.max(0, Math.min(score, 100));
 
     const gaps = [
+      intel.websiteKind === "none" && "no website",
+      intel.websiteKind === "social" && "a social page instead of a website",
+      intel.websiteKind === "directory" && "no real website of its own",
+      intel.mobileFriendly === false && "a site that isn't mobile-friendly",
+      intel.outdated && "an outdated website",
+      signals.websiteExists && noTracking && "no ad tracking installed",
       !signals.booking && "appointment setter",
       !signals.chat && "AI receptionist",
       !signals.sms && "SMS follow-up",
@@ -373,13 +429,13 @@ export async function POST(request: Request) {
       !signals.strongCta && "conversion-focused website flow",
     ].filter(Boolean) as string[];
     const solutions = [
+      (intel.websiteKind !== "site" || intel.outdated || intel.mobileFriendly === false) && "Website Build",
+      noTracking && signals.websiteExists && "Paid Ads + Tracking",
       !signals.chat && "AI Receptionist",
       !signals.booking && "Appointment Setter",
       !signals.sms && "SMS Follow-Up",
       "Cyncro CRM",
     ].filter(Boolean) as string[];
-
-    const leadership = publicLeadership(rawHtml);
 
     // Run AI analysis in parallel with the rest — if ANTHROPIC_API_KEY is set
     const ai = await aiLeadIntelligence({
@@ -394,12 +450,21 @@ export async function POST(request: Request) {
       leadership,
       pageText: rawHtml,
     });
+    const fit = stageFitScore(stage, intel, reviewCount, deliverable.length > 0);
+    const settings = await companySettings(tenant.tenantId).catch(() => null);
+    const from = settings?.brandName || settings?.senderName || "Cyncro Media";
+    const pitch = await aiPitch(
+      cfEnv.ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY,
+      { from, businessName, category, stage, rating, reviewCount, gaps, platform: intel.platform, recommended: solutions },
+      templatePitch(businessName, category, gaps, stage, from),
+      { baseUrl: cfEnv.ANTHROPIC_BASE_URL || process.env.ANTHROPIC_BASE_URL, model: "claude-haiku-4-5-20251001" },
+    );
 
     return Response.json({
       score,
       rankLabel: rank(score),
-      signals,
-      reasons: reasons.slice(0, 5),
+      signals: { ...signals, intel: { ...intel, stage, stageReasons, stageFit: fit, grade: fitGrade(fit), emailInsights, pitch } },
+      reasons: reasons.slice(0, 7),
       whyCall: ai?.pitchAngle || (reviewCount
         ? `${businessName} has visible demand, but its public conversion path leaves revenue on the table.`
         : `${businessName} has clear room to strengthen lead capture and follow-up.`),
@@ -408,11 +473,13 @@ export async function POST(request: Request) {
         : "Strong public conversion fundamentals; focus the call on speed-to-lead and CRM follow-up.",
       recommendedSolution: solutions.join(" + "),
       callOpener: ai?.coldOpener || `Hi, I was reviewing ${businessName}'s customer journey. You have a strong ${category.toLowerCase()} presence, and I spotted a few places Cyncro could help convert more inquiries without adding front-desk workload.`,
-      nextAction: `Call ${businessName}, confirm the current lead-response process, then offer a 15-minute conversion demo.`,
-      emails,
+      nextAction: deliverable.length
+        ? `Call ${businessName}; if no answer, send the email to ${deliverable[0].email} and the text.`
+        : `Call ${businessName}, confirm the current lead-response process, then offer a 15-minute conversion demo.`,
+      emails: emailInsights.filter((item) => !item.guessed).map((item) => item.email).slice(0, 12).length ? emailInsights.filter((item) => !item.guessed).map((item) => item.email).slice(0, 12) : emails,
       extractedPhones,
       leadership,
-      sourceUrls: [sourceUrl, ...socialUrls].filter(Boolean),
+      sourceUrls: [sourceUrl, ...Object.values(intel.socials), ...socialUrls].filter((value, index, list) => value && list.indexOf(value) === index).slice(0, 15),
       lastExtractedAt: new Date().toISOString(),
       // AI fields (present when ANTHROPIC_API_KEY is configured)
       aiSummary: ai?.aiSummary || null,

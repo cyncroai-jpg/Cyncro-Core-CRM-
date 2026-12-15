@@ -9,6 +9,49 @@ function jsonList(value: unknown) {
   catch { return []; }
 }
 
+type LeadIntel = { stage?: string; grade?: string; stageFit?: number; platform?: string | null; websiteKind?: string; emailInsights?: Array<{ email: string; guessed: boolean; mx: boolean | null }>; pitch?: { callOpener?: string; emailSubject?: string; emailBody?: string; sms?: string } };
+
+/** Lead Finder intelligence stored on the prospect (signals_json.intel), if it was analyzed. */
+function leadIntel(prospect: ProspectRow): LeadIntel | null {
+  try { const parsed = JSON.parse(String(prospect.signals_json || "null")) as { intel?: LeadIntel } | null; return parsed?.intel || null; } catch { return null; }
+}
+
+/** Tags the CRM contact gets from the Lead Finder: stage, grade, website status and call priority. */
+export function leadTags(prospect: ProspectRow): string[] {
+  const intel = leadIntel(prospect);
+  const slug = (value: unknown) => String(value || "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+  return [
+    "prospecting",
+    intel?.stage && slug(intel.stage),
+    intel?.grade && `grade-${slug(intel.grade)}`,
+    intel?.websiteKind === "none" && "no-website",
+    intel?.websiteKind === "social" && "social-page-only",
+    intel?.websiteKind === "directory" && "directory-page-only",
+    intel?.platform && `site-${slug(intel.platform)}`,
+    prospect.rank_label && `priority-${slug(prospect.rank_label)}`,
+  ].filter((tag): tag is string => Boolean(tag));
+}
+
+async function applyLeadIntel(contactId: string, prospect: ProspectRow, now: string) {
+  const db = coreDb();
+  const row = await db.prepare("SELECT tags, custom_json FROM crm_contacts WHERE id=?").bind(contactId).first<{ tags: string | null; custom_json: string | null }>();
+  const tags = new Set(jsonList(row?.tags));
+  leadTags(prospect).forEach((tag) => tags.add(tag));
+  let custom: Record<string, unknown> = {};
+  try { custom = JSON.parse(String(row?.custom_json || "{}")) as Record<string, unknown>; } catch { custom = {}; }
+  const intel = leadIntel(prospect);
+  if (intel) {
+    custom = {
+      ...custom,
+      lead_stage: intel.stage || "", lead_grade: intel.grade || "", lead_fit: intel.stageFit ?? "",
+      website_type: intel.websiteKind || "", website_platform: intel.platform || "",
+      pitch_call: intel.pitch?.callOpener || "", pitch_email_subject: intel.pitch?.emailSubject || "", pitch_email: intel.pitch?.emailBody || "", pitch_sms: intel.pitch?.sms || "",
+      best_email: intel.emailInsights?.find((item) => !item.guessed && item.mx !== false)?.email || "",
+    };
+  }
+  await db.prepare("UPDATE crm_contacts SET tags=?, custom_json=?, updated_at=? WHERE id=?").bind(JSON.stringify([...tags]), JSON.stringify(custom), now, contactId).run();
+}
+
 async function defaultPipeline(tenantId: string, now: string) {
   const db = coreDb();
   let pipeline = await db.prepare("SELECT id FROM crm_pipelines WHERE tenant_id=? AND active=1 ORDER BY is_default DESC, created_at LIMIT 1").bind(tenantId).first<{ id: string }>();
@@ -58,6 +101,8 @@ async function convertOne(prospectId: string, tenantId: string, assigneeFallback
     await db.prepare(`UPDATE crm_contacts SET email=COALESCE(?,email),phone=COALESCE(?,phone),assigned_rep=COALESCE(assigned_rep,?),notes=COALESCE(?,notes),updated_at=? WHERE id=?`)
       .bind(emails[0] || null, prospect.phone || null, assignedRep, prospect.why_call || prospect.next_action || null, now, contactId).run();
   }
+
+  await applyLeadIntel(contactId, prospect, now);
 
   let opportunity = await db.prepare("SELECT id FROM crm_opportunities WHERE account_id=? AND source='PROSPECTING' LIMIT 1").bind(accountId).first<{ id: string }>();
   const opportunityId = opportunity?.id || crypto.randomUUID();
